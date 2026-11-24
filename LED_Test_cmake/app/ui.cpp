@@ -51,8 +51,34 @@ constexpr auto make_palette()
 }
 
 constexpr auto foreground = make_palette();
-enum HomeItem : unsigned { home_uart, home_periph, home_system, home_tests, home_count };
-constexpr std::array<Tone, home_count> page_tone{blue, mint, amber, rose};
+/* 首页入口：前四项共用磁贴，后三项沿用 Astra 列表 */
+enum HomeItem : unsigned {
+  home_uart, home_periph, home_system, home_tests, home_theme, home_scope, home_timer, home_count
+};
+constexpr unsigned home_slots = 4;        // 一屏显示的磁贴数
+constexpr unsigned home_slot_step = 60;   // 磁贴间距 = 40 图标 + 20 边距
+constexpr unsigned home_margin_x = 10;    // 第一个磁贴的左边距
+constexpr unsigned home_name_line = 92;   // 选中项名称的基线
+
+/* Theme 入口：四套可切换的调色板，每个入口一种颜色 */
+uint8_t theme_index;
+constexpr unsigned theme_count = 4;
+constexpr std::array<std::array<Tone, home_count>, theme_count> theme_palettes{{
+  {blue, mint, amber, rose, mint, blue, amber},
+  {mint, amber, rose, blue, amber, mint, blue},
+  {amber, rose, blue, mint, rose, amber, mint},
+  {rose, blue, mint, amber, blue, rose, amber},
+}};
+
+/* Scope 入口：滚动波形 */
+constexpr unsigned scope_points = 60;
+uint8_t scope[scope_points];
+unsigned scope_head;
+uint32_t scope_at;
+
+/* Timer 入口：秒表 */
+bool timer_running;
+uint32_t timer_elapsed, timer_started_at;
 
 uint8_t canvas[frame_bytes];
 uint8_t displayed[frame_bytes];
@@ -373,9 +399,11 @@ astra::List *controls;
 astra::List *uart_menu;
 enum class Detail {
   none, system, adc, pwm, duty, uart_setup, uart_baud, uart_format, uart_traffic,
-  buzzer, buzzer_tone, buzzer_volume, rgb, rgb_brightness, tests
+  buzzer, buzzer_tone, buzzer_volume, rgb, rgb_brightness, tests, theme, scope, timer
 };
 Detail detail;
+
+
 ui_lab::State lab;
 unsigned uart_port, uart_row, uart_choice, pwm_row;
 bool started, uart_busy;
@@ -687,6 +715,95 @@ void draw_bars()
   page_footer("Dial: Pause", "USER: Back");
 }
 
+/* —— 首页入口：Theme：四套配色实时切换 —— */
+static const char *const theme_names[theme_count] = {"Ice", "Mint", "Amber", "Rose"};
+
+void draw_theme()
+{
+  const auto &palette = theme_palettes[theme_index];
+  char value[8];
+  page_header("THEME", mint);
+  text(margin, 42, "Palette");
+  right_text(LCD_WIDTH - margin, 42, theme_names[theme_index]);
+  // 当前配色的七个入口色块，与首页磁贴顺序一致
+  for (unsigned i = 0; i < home_count; ++i)
+  {
+    const unsigned x = 15 + i * 30U;
+    accent(x, 54, 24, 24, palette[i]);
+    HAL::drawFrame(x, 54, 24, 24);
+    if (i == theme_index)
+    {
+      // 标出当前配色对应的高亮块
+      HAL::setDrawType(2);
+      HAL::drawRBox(x + 8, 60, 8, 12, 2);
+      HAL::setDrawType(1);
+    }
+  }
+  std::snprintf(value, sizeof(value), "%u/%u", theme_index + 1U, theme_count);
+  status_row(94, "Scheme", value);
+  page_footer("Dial: Switch", "USER: Back");
+}
+
+/* —— 首页入口：Scope：滚动波形 —— */
+void scope_poll(uint32_t now)
+{
+  if (now - scope_at < 40U) return;   // 25 Hz 采样
+  scope_at = now;
+  const device_state_t &s = *device_state();
+  scope[scope_head] = static_cast<uint8_t>(s.adc_valid ? std::min<unsigned>(s.adc_raw >> 4U, 255U) : 0U);
+  scope_head = (scope_head + 1U) % scope_points;
+}
+
+void draw_scope()
+{
+  page_header("SCOPE", blue);
+  const unsigned top = 30, bottom = 102, left = 14, right = 226;
+  HAL::drawFrame(left, top, right - left, bottom - top);
+  for (unsigned x = left + 8; x < right; x += 16) HAL::drawVLine(x, top + 1, 4);
+  HAL::drawHLine(left + 1, (top + bottom) / 2U, 3);
+
+  // 从最旧的样本画到最新的样本，最新的落在最右侧
+  int prev_x = -1, prev_y = -1;
+  for (unsigned i = 0; i < scope_points; ++i)
+  {
+    const int x = static_cast<int>(left + 1 + i * (right - left - 2U) / (scope_points - 1U));
+    const int y = static_cast<int>(bottom - 1 - scope[(scope_head + i) % scope_points] * (bottom - top - 2U) / 255U);
+    if (prev_x >= 0) u8g2_DrawLine(&graphics, prev_x, prev_y, x, y);
+    prev_x = x;
+    prev_y = y;
+  }
+
+  const device_state_t &s = *device_state();
+  char value[24];
+  if (s.adc_valid)
+    std::snprintf(value, sizeof(value), "%u mV  raw %u", (unsigned)s.adc_mv, (unsigned)s.adc_raw);
+  else
+    std::snprintf(value, sizeof(value), "Unavailable");
+  text(margin, 111, value);
+  page_footer("Dial: Read", "USER: Back");
+}
+
+/* —— 首页入口：Timer：秒表 —— */
+uint32_t timer_value(uint32_t now)
+{
+  return timer_elapsed + (timer_running ? now - timer_started_at : 0U);
+}
+
+void draw_timer()
+{
+  char line[20];
+  const uint32_t t = timer_value(HAL_GetTick());
+  page_header("TIMER", amber);
+  std::snprintf(line, sizeof(line), "%02lu:%02lu.%03lu",
+                (unsigned long)(t / 60000U), (unsigned long)((t / 1000U) % 60U), (unsigned long)(t % 1000U));
+  HAL::setFont(u8g2_font_9x15B_mr);
+  const unsigned width = u8g2_GetStrWidth(&graphics, line);
+  text((LCD_WIDTH - width) / 2U, 68, line);
+  HAL::setFont(u8g2_font_8x13_mr);
+  status_row(94, "State", timer_running ? "Running" : "Paused", timer_running ? mint : amber);
+  page_footer("Dial: Start/Stop", "USER: Back");
+}
+
 void draw_adc()
 {
   const device_state_t &s = *device_state();
@@ -848,27 +965,127 @@ void draw_uart_traffic()
               "USER: Back");
 }
 
-void decorate_home()
-{
-  const auto selected = home->selectIndex;
-  page_header("STM32C5", page_tone[selected]);
+/* —— 首页：完全自绘 ——
+ * Astra 的磁贴渲染会把负坐标传给 u8g2（无符号），滑出屏幕的图标会回绕成花屏；
+ * 这里直接自己排版和绘制：一屏 4 个、超出后整排滑动，选框也从列表行尺寸形变回磁贴大小。 */
+unsigned home_scroll;                    // 当前一屏左端对应的入口下标
 
-  const auto icon_width = static_cast<unsigned>(astra::getUIConfig().tilePicWidth);
+/* 首页选框（四个角框），从列表行尺寸形变到磁贴尺寸 */
+float hsel_x, hsel_y, hsel_w, hsel_h;
+uint32_t hsel_at;
+bool hsel_init;
+
+unsigned home_tile_target(unsigned index)
+{
+  return home_margin_x + (index - home_scroll) * home_slot_step;
+}
+
+/* 选中项超出第 4 个槽位时整排向左滚 */
+void home_slide(uint32_t now)
+{
+  const unsigned selected = home->selectIndex;
+  home_scroll = selected >= home_slots - 1U ? selected - (home_slots - 1U) : 0U;
+  (void)now;
+
+  const auto &config = astra::getUIConfig();
+  const float tx = static_cast<float>(home_tile_target(selected) < config.tileSelectBoxMargin
+                                          ? 0.0f : home_tile_target(selected) - config.tileSelectBoxMargin);
+  const float ty = static_cast<float>(home_icon_top) - config.tileSelectBoxMargin;
+  const float tw = config.tileSelectBoxWidth;
+  const float th = config.tileSelectBoxHeight;
+
+  if (!hsel_init)
+  {
+    hsel_x = tx; hsel_y = ty; hsel_w = tw; hsel_h = th;
+    hsel_init = true;
+    hsel_at = now;
+    return;
+  }
+  const bool moving = std::fabs(tx - hsel_x) >= 0.5f || std::fabs(ty - hsel_y) >= 0.5f
+      || std::fabs(tw - hsel_w) >= 0.5f || std::fabs(th - hsel_h) >= 0.5f;
+  if (!moving)
+  {
+    hsel_x = tx; hsel_y = ty; hsel_w = tw; hsel_h = th;
+    hsel_at = now;
+    return;
+  }
+  const float k = 1.0f - std::exp(-static_cast<float>(now - hsel_at) / 70.0f);
+  hsel_at = now;
+  hsel_x += (tx - hsel_x) * k;
+  hsel_y += (ty - hsel_y) * k;
+  hsel_w += (tw - hsel_w) * k;
+  hsel_h += (th - hsel_h) * k;
+  input_pending = true;
+}
+
+/* 从 System/Tests 等自绘页退回时，让选框先变回列表行尺寸再长大，
+ * 与 UART/Periph 退出时 Astra 选框的回弹观感一致 */
+void home_selector_morph_from_row()
+{
+  const auto &config = astra::getUIConfig();
+  const float row_x = static_cast<float>(margin) - static_cast<float>(config.selectorMargin);
+  hsel_x = std::max(0.0f, row_x);
+  hsel_y = static_cast<float>(controls_top);
+  hsel_w = 56.0f;
+  hsel_h = static_cast<float>(config.listLineHeight);
+  hsel_init = true;
+  hsel_at = HAL_GetTick();
+  input_pending = true;
+}
+
+/* 画 Astra 风格的角框（四条短线 + 左上角像素） */
+void home_selector_box(Tone tone)
+{
+  const int x = static_cast<int>(hsel_x), y = static_cast<int>(hsel_y);
+  const int w = static_cast<int>(hsel_w), h = static_cast<int>(hsel_h);
+  accent(x - 1, y - 1, w + 2, h + 2, tone);
+  HAL::setDrawType(2);
+  HAL::drawPixel(x, y);
+  HAL::drawHLine(x, y, 6);      HAL::drawVLine(x, y, 6);
+  HAL::drawHLine(x, y + h - 1, 6); HAL::drawVLine(x, y + h - 6, 6);
+  HAL::drawHLine(x + w - 6, y, 6); HAL::drawVLine(x + w - 1, y, 6);
+  HAL::drawHLine(x + w - 6, y + h - 1, 6); HAL::drawVLine(x + w - 1, y + h - 6, 6);
+  HAL::setDrawType(1);
+}
+
+void draw_home()
+{
+  const auto &palette = theme_palettes[theme_index];
+  const unsigned selected = home->selectIndex;
+  const unsigned icon = astra::getUIConfig().tilePicWidth;
+  page_header("STM32C5", palette[selected]);
+
   for (unsigned i = 0; i < home->getItemNum(); ++i)
   {
-    const auto x = static_cast<int>(home->getItemPosition(i).x);
-    accent(x - 4, home_icon_top - 4, icon_width + 8, icon_width + 8, page_tone[i]);
-    const auto &label = home->childMenu[i]->title;
-    const int width = u8g2_GetStrWidth(&graphics, label.c_str());
-    const int label_x = x + (static_cast<int>(icon_width) - width) / 2;
-    accent(label_x, 80, width, 16, i == selected ? page_tone[i] : slate);
-    text(label_x, 92, label.c_str());
+    const int x = static_cast<int>(home_tile_target(i));
+    if (x + static_cast<int>(icon) <= 0 || x >= static_cast<int>(LCD_WIDTH)) continue;  // 屏幕外直接跳过
+    HAL::drawBMP(static_cast<float>(x), home_icon_top, icon, icon, home->childMenu[i]->pic.data());
+  }
+  home_selector_box(palette[selected]);
+
+  // 选中项名称固定在屏幕下方居中
+  const auto &label = home->childMenu[selected]->title;
+  const int width = u8g2_GetStrWidth(&graphics, label.c_str());
+  const int label_x = (static_cast<int>(LCD_WIDTH) - width) / 2;
+  accent(label_x - 2, home_name_line - 10, width + 4, 14, palette[selected]);
+  text(label_x, home_name_line, label.c_str());
+
+  // 两侧箭头提示还有滑出屏幕的入口
+  const unsigned y = home_icon_top + 10U;
+  if (home_scroll > 0U)
+  {
+    HAL::drawHLine(2, y + 9, 10); HAL::drawHLine(3, y + 8, 7);
+    HAL::drawHLine(4, y + 7, 4);  HAL::drawHLine(5, y + 6, 1);
+  }
+  if (selected + 1U < home->getItemNum())
+  {
+    HAL::drawHLine(LCD_WIDTH - 12, y + 9, 10); HAL::drawHLine(LCD_WIDTH - 11, y + 8, 7);
+    HAL::drawHLine(LCD_WIDTH - 10, y + 7, 4);  HAL::drawHLine(LCD_WIDTH - 9, y + 6, 1);
   }
 
   page_footer("Turn: Select", "Dial: Open");
 }
 
-/* System 页：纯状态展示，退出时整页横向滑出 */
 void draw_system()
 {
   char value[23];
@@ -981,12 +1198,42 @@ std::vector<unsigned char> icon(HomeItem item)
     rect(6, 6, 28, 2); rect(6, 30, 28, 2); rect(6, 6, 2, 26); rect(32, 6, 2, 26);
     rect(12, 21, 4, 6); rect(18, 15, 4, 12); rect(24, 11, 4, 16); rect(14, 35, 12, 2);
   }
+  else if (item == home_tests)
+  {
+    // Tests：三根柱子 + 右下勾，坐标都落在网格上，避免斜线对不齐的错位感
+    rect(4, 32, 30, 2);                                        // 基线
+    rect(6, 22, 5, 10);                                        // 柱 1
+    rect(14, 15, 5, 17);                                       // 柱 2
+    rect(22, 8, 5, 24);                                        // 柱 3
+    rect(29, 22, 2, 2); rect(31, 20, 2, 2); rect(33, 18, 4, 2); // 勾
+  }
+  else if (item == home_theme)
+  {
+    // Theme：外框 + 实心色块 + 空心色块，代表可切换的配色
+    rect(5, 5, 30, 2); rect(5, 5, 2, 30); rect(33, 5, 2, 30); rect(5, 33, 30, 2);
+    rect(10, 10, 8, 8);
+    rect(22, 22, 8, 2); rect(22, 22, 2, 8); rect(28, 22, 2, 8); rect(22, 28, 8, 2);
+  }
+  else if (item == home_scope)
+  {
+    // Scope：方框内一段方波
+    rect(4, 6, 32, 2); rect(4, 32, 32, 2); rect(4, 6, 2, 28); rect(34, 6, 2, 28);
+    rect(8, 24, 6, 2); rect(12, 14, 2, 12); rect(12, 14, 10, 2);
+    rect(20, 14, 2, 12); rect(20, 24, 8, 2);
+  }
   else
   {
-    // Tests：文档+勾选框，和另外三个入口的「线框」风格一致
-    rect(9, 6, 22, 2); rect(9, 28, 26, 2); rect(9, 6, 2, 24); rect(31, 6, 2, 30);
-    rect(13, 12, 12, 2); rect(13, 18, 8, 2);
-    rect(13, 25, 2, 2); rect(15, 27, 2, 2); rect(17, 29, 4, 2);
+    // Timer：圆形表盘 + 表冠 + 两根指针
+    rect(17, 2, 8, 4);                                   // 表冠
+    // 24×24 圆角框 = 圆表盘，圆角半径取一半
+    for (unsigned i = 0; i < 40; ++i)
+    {
+      const float a = static_cast<float>(i) * 9.0f * 3.14159265f / 180.0f;
+      rect(20 + static_cast<unsigned>(std::lround(std::cos(a) * 15.0f)),
+           22 + static_cast<unsigned>(std::lround(std::sin(a) * 15.0f)), 2, 2);
+    }
+    rect(19, 13, 3, 10);                                 // 时针
+    rect(21, 21, 9, 3);                                  // 分针
   }
   return bitmap;
 }
@@ -998,7 +1245,7 @@ extern "C" void ui_init(void)
   (void)HAL::inject(&platform);
   auto &config = astra::getUIConfig();
   config.tileAnimationSpeed = 91;
-  config.tileFixedLayout = true;
+  config.tileFixedLayout = true;   // 坐标由 home_slide() 指定，不启用 Astra 的摄像机
   config.listAnimationSpeed = 91;
   config.selectorXAnimationSpeed = 91;
   config.selectorYAnimationSpeed = 91;
@@ -1011,7 +1258,7 @@ extern "C" void ui_init(void)
   config.listTopMargin = controls_top;
   config.tilePicWidth = 40;
   config.tilePicHeight = 40;
-  config.tilePicMargin = 12;
+  config.tilePicMargin = home_slot_step - config.tilePicWidth;
   config.tilePicTopMargin = home_icon_top;
   config.tileSelectBoxWidth = config.tilePicWidth + 2 * config.tileSelectBoxMargin;
   config.tileSelectBoxHeight = config.tilePicHeight + 2 * config.tileSelectBoxMargin;
@@ -1022,6 +1269,9 @@ extern "C" void ui_init(void)
   static astra::List outputs("Periph", icon(home_periph));
   static astra::List system("System", icon(home_system));
   static astra::List tests("Tests", icon(home_tests));
+  static astra::List theme("Theme", icon(home_theme));
+  static astra::List scope("Scope", icon(home_scope));
+  static astra::List timer("Timer", icon(home_timer));
   static astra::List adc("ADC"), pwm("PWM"), buzzer("Buzzer"), rgb("RGB LED");
   static astra::List u1("USART1"), u2("USART2"), u4("UART4"), u5("UART5");
   home = &menu;
@@ -1032,6 +1282,9 @@ extern "C" void ui_init(void)
   menu.addItem(&outputs);
   menu.addItem(&system);
   menu.addItem(&tests);
+  menu.addItem(&theme);
+  menu.addItem(&scope);
+  menu.addItem(&timer);
   ports.addItem(&u1);
   ports.addItem(&u2);
   ports.addItem(&u4);
@@ -1183,6 +1436,40 @@ static void handle_detail(ui_event_t event)
       // 状态页：短按或返回退出
       if (back || enter) detail = Detail::none;
     }
+    else if (detail == Detail::theme)
+    {
+      // 旋转循环切换配色，短按或返回退出
+      if (event == UI_NEXT || event == UI_PREVIOUS)
+        theme_index = static_cast<uint8_t>((theme_index + (event == UI_NEXT ? 1U : theme_count - 1U)) % theme_count);
+      if (back || enter) detail = Detail::none;
+    }
+    else if (detail == Detail::scope)
+    {
+      if (back) detail = Detail::none;
+      else if (enter) (void)device_execute(DEVICE_ADC_READ);   // 短按立即补采一次
+    }
+    else if (detail == Detail::timer)
+    {
+      // 短按开始/暂停，返回键退出
+      if (enter)
+      {
+        const uint32_t now = HAL_GetTick();
+        if (timer_running)
+        {
+          timer_elapsed = timer_value(now);
+          timer_running = false;
+        }
+        else
+        {
+          timer_started_at = now - timer_elapsed;   // 从暂停处继续
+          timer_running = true;
+        }
+      }
+      else if (back)
+      {
+        detail = Detail::none;
+      }
+    }
     else if (back)
     {
       detail = Detail::none;
@@ -1226,6 +1513,15 @@ static void route_input(ui_event_t event)
       case home_periph: (void)launcher.open(); break;
       case home_system: detail = Detail::system; break;
       case home_tests: lab.page = ui_lab::Page::root; detail = Detail::tests; break;
+      case home_theme: detail = Detail::theme; break;
+      case home_scope:
+        // 进入时清空波形，从右侧重新滚动
+        std::memset(scope, 0, sizeof(scope));
+        scope_head = 0;
+        scope_at = 0;
+        detail = Detail::scope;
+        break;
+      case home_timer: detail = Detail::timer; break;
     }
   }
   else if (menu == uart_menu)
@@ -1252,7 +1548,10 @@ static unsigned page_depth()
   switch (detail)
   {
     case Detail::none: return launcher.getCurrentMenu() == home ? 0U : 1U;
-    case Detail::system: return 1U;
+    case Detail::system:
+    case Detail::theme:
+    case Detail::scope:
+    case Detail::timer: return 1U;
     case Detail::tests: return ui_lab::info(lab.page).depth;
     case Detail::adc:
     case Detail::pwm:
@@ -1275,10 +1574,16 @@ extern "C" void ui_input(ui_event_t event)
   const auto lab_before = lab.page;
   const unsigned depth_before = page_depth();
   route_input(event);
+  const bool self_drawn_before = detail_before == Detail::system || detail_before == Detail::theme
+      || detail_before == Detail::scope || detail_before == Detail::timer
+      || (detail_before == Detail::tests && lab_before == ui_lab::Page::root);
+  const bool back_to_home = detail == Detail::none && launcher.getCurrentMenu() == home;
   if (detail_before != detail || menu_before != launcher.getCurrentMenu()
       || (detail == Detail::tests && lab_before != lab.page))
   {
     begin_slide(HAL_GetTick(), page_depth() > depth_before ? Slide::enter : Slide::back);
+    // 退出自绘页回首页时，选框从列表行尺寸形变回磁贴尺寸（与 UART/Periph 一致）
+    if (self_drawn_before && back_to_home) home_selector_morph_from_row();
   }
   /* 每次进入动画页都重置时间基准 */
   if (detail == Detail::tests && ui_lab::animated(lab.page)
@@ -1330,6 +1635,8 @@ extern "C" void ui_poll(uint32_t now, bool display_available)
     if (!bar_paused) input_pending = true;
   }
   if (menu_sel_moving) input_pending = true;
+  if (detail == Detail::scope) input_pending = true;                              // 波形持续滚动
+  if (detail == Detail::timer && timer_running && now - last_render >= 10U) input_pending = true;
   const bool redraw = input_pending && elapsed >= input_render_min_ms;
   if (flushing && (!redraw || !displayed_valid))
   {
@@ -1347,6 +1654,9 @@ extern "C" void ui_poll(uint32_t now, bool display_available)
   switch (detail)
   {
     case Detail::system: draw_system(); break;
+    case Detail::theme: draw_theme(); break;
+    case Detail::scope: scope_poll(now); draw_scope(); break;
+    case Detail::timer: draw_timer(); break;
     case Detail::tests: draw_test_lab(); break;
     case Detail::adc: draw_adc(); break;
     case Detail::pwm: draw_pwm(); break;
@@ -1363,8 +1673,8 @@ extern "C" void ui_poll(uint32_t now, bool display_available)
     case Detail::none:
       if (launcher.getCurrentMenu() == home)
       {
-        launcher.update();
-        decorate_home();
+        home_slide(now);
+        draw_home();
       }
       else
       {

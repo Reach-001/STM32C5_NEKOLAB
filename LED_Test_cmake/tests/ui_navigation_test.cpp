@@ -100,41 +100,50 @@ static void check_selector_eases()
   assert(menu_sel_y == 57.0f);       // 最终落位在第二项
 }
 
+static Tone tile_tone(unsigned i) { return theme_palettes[theme_index][i]; }
+
+/* 首页一屏 4 个磁贴，其余靠自排坐标滑动；选中项名称固定居中 */
 static void check_home()
 {
-  const char *const labels[] = {"UART", "Periph", "System", "Tests"};
+  const char *const labels[] = {"UART", "Periph", "System", "Tests", "Theme", "Scope", "Timer"};
   assert(home->getItemNum() == home_count);
+  assert(home->getItemNum() == sizeof(labels) / sizeof(labels[0]));
   for (unsigned i = 0; i < home_count; ++i)
-  {
-    const auto x = static_cast<unsigned>(home->getItemPosition(i).x);
     assert(home->childMenu[i]->title == labels[i]);
-    assert(x == 10 + i * 60);
-    unsigned colored_pixels = 0;
-    for (unsigned y = home_icon_top; y < home_icon_top + 40; ++y)
-      for (unsigned j = x; j < x + 40; ++j)
-        colored_pixels += pixel(j, y) == foreground[page_tone[i]];
-    assert(colored_pixels > 20U);
-  }
 }
- 
+
+/* 选中第 index 个入口后，确认它被排进一屏且颜色正确 */
+static void check_home_tile(unsigned index)
+{
+  assert(home->selectIndex == index);
+  const auto &config = astra::getUIConfig();
+  const float x = static_cast<float>(home_tile_target(index));
+  assert(x >= 0 && x + config.tilePicWidth <= LCD_WIDTH);
+  unsigned colored = 0;
+  for (unsigned y = home_icon_top + 2; y < home_icon_top + 38; ++y)
+    for (int j = static_cast<int>(x) + 2; j < static_cast<int>(x) + 38; ++j)
+      colored += pixel(j, y) == foreground[tile_tone(index)];
+  assert(colored > 20U);
+}
+
 int main()
 {
   ui_init();
   advance(600);
   check_home();
-  for (unsigned i = 1; i < home_count; ++i)
+  // 逐个选中 7 个入口，确认自排坐标把选中项排进一屏
+  for (unsigned i = 0; i < home_count; ++i)
   {
-    move(UI_NEXT);
+    if (i != 0U) move(UI_NEXT);
     assert(home->selectIndex == i);
+    check_home_tile(i);
   }
-  move(UI_NEXT);
-  assert(home->selectIndex == home_tests);
-  for (unsigned i = home_tests; i > 0U; --i)
+  // 再逐项退回，首项应停在 UART
+  for (unsigned i = home_count - 1U; i > 0U; --i)
   {
     move(UI_PREVIOUS);
     assert(home->selectIndex == i - 1U);
   }
-  move(UI_PREVIOUS);
   assert(home->selectIndex == home_uart);
   transition(UI_ENTER,Slide::enter); // UART list
   transition(UI_ENTER,Slide::enter); // USART1
@@ -392,5 +401,50 @@ int main()
 
   transition(UI_BACK, Slide::back); // Tests -> Home
   assert(home->selectIndex == home_tests);
+
+  /* —— 首页新增入口：Theme / Scope / Timer —— */
+  move(UI_NEXT);
+  transition(UI_ENTER, Slide::enter);   // Theme
+  assert(detail == Detail::theme);
+  const unsigned before_theme = theme_index;
+  move(UI_NEXT);
+  assert(theme_index != before_theme);  // 配色确实换了
+  transition(UI_BACK, Slide::back);
+
+  move(UI_NEXT);
+  transition(UI_ENTER, Slide::enter);   // Scope
+  assert(detail == Detail::scope);
+  advance(300);
+  transition(UI_BACK, Slide::back);
+
+  move(UI_NEXT);
+  transition(UI_ENTER, Slide::enter);   // Timer
+  assert(detail == Detail::timer);
+  move(UI_ENTER);                       // 开始
+  assert(timer_running);
+  advance(300);
+  const uint32_t running_value = timer_value(HAL_GetTick());
+  assert(running_value >= 200U);
+  move(UI_ENTER);                       // 暂停
+  assert(!timer_running);
+  const uint32_t paused_value = timer_value(HAL_GetTick());
+  advance(200);
+  assert(timer_value(HAL_GetTick()) == paused_value);   // 暂停后不再走
+  transition(UI_BACK, Slide::back);
+
+  /* 从自绘页退出时，首页选框应当从列表行尺寸形变回磁贴尺寸 */
+  move(UI_PREVIOUS);                    // 回到 Scope
+  ui_input(UI_ENTER);
+  assert(slide == Slide::enter);
+  advance(700);
+  ui_input(UI_BACK);
+  assert(slide == Slide::back);
+  assert(hsel_h < 40.0f);               // 刚退出时还是列表行的矮框
+  advance(120);
+  assert(hsel_h > 20.0f && hsel_h < 46.0f);   // 中途正在长高
+  advance(680);
+  assert(hsel_h >= 45.5f && hsel_w >= 45.5f); // 最终长成磁贴框
+  ++verified;
+
   std::printf("Passed %u page transitions, test controls, full RGB565 colors and interrupted navigation.\n", verified);
 }
