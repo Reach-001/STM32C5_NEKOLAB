@@ -13,6 +13,7 @@
 //传进去的有三个东西 第一个是文字（要显示的东西） 第二个是类别（普通列表 跳转列表 复选框） 第三个是特征向量（指向复选框和弹窗对应的参数 要跳转的地方等）
 
 #include "menu.h"
+#include <algorithm>
 
 /**
  *     ·  ·     ·   ·
@@ -213,7 +214,7 @@ void Tile::childPosInit(const std::vector<float> &_camera) {
     _iter->position.yTrg = astraConfig.tilePicTopMargin;
 
     if (astraConfig.tileFixedLayout) {
-      const float spacing = static_cast<float>(systemConfig.screenWeight) / getItemNum();
+      const float spacing = static_cast<float>(systemConfig.screenWeight) / std::min<unsigned>(getItemNum(), 4U);
       _iter->position.xTrg = spacing * (_index + 0.5f) - astraConfig.tilePicWidth / 2;
       _iter->position.x = _iter->position.xTrg;
       ++_index;

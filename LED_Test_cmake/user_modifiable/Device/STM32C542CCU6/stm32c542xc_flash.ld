@@ -18,7 +18,7 @@
 /* Entry Point */
 ENTRY(Reset_Handler)
 
-HEAP_SIZE = 0x2000;
+HEAP_SIZE = 0x3000;
 STACK_SIZE = 0x1000;
 
 

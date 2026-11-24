@@ -106,7 +106,7 @@ void Camera::moveDirect(float _x, float _y) {
 }
 
 void Camera::goToListItemRolling(List *_menu) {
-  static const unsigned char maxItemPerPage = systemConfig.screenHeight / astraConfig.listLineHeight;
+  const unsigned char maxItemPerPage = (systemConfig.screenHeight - astraConfig.listTopMargin - astraConfig.listLineHeight) / astraConfig.listLineHeight;
 
   //第一次进入的时候初始化 退出页面记住坐标 再次进入就OK了
   if (!_menu->initFlag) {
@@ -132,6 +132,13 @@ void Camera::goToTileItem(unsigned char _index) {
   go(_index * (astraConfig.tilePicWidth + astraConfig.tilePicMargin), 0);
 }
 
+void Camera::restoreFixedTilePosition(Menu *_menu) {
+  updateConfig();
+  if (_menu->selectIndex < tileFirst) tileFirst = _menu->selectIndex;
+  else if (_menu->selectIndex >= tileFirst + 4U) tileFirst = _menu->selectIndex - 3U;
+  goDirect(tileFirst * (systemConfig.screenWeight / 4.0f), 0);
+}
+
 void Camera::reset() {
   go(this->xInit, this->yInit);
 }
@@ -147,6 +154,8 @@ void Camera::render() {
 
 void Camera::update(Menu *_menu, Selector *_selector) {
 
+  updateConfig();
+
   if (_menu->cameraPosMemoryFlag) {
     go(0 - _menu->getCameraMemoryPos()[0], 0 - _menu->getCameraMemoryPos()[1]);
     _menu->cameraPosMemoryFlag = false;
@@ -155,7 +164,11 @@ void Camera::update(Menu *_menu, Selector *_selector) {
     //if (this->isReached(_menu->getCameraMemoryPos())) _menu->cameraPosMemoryFlag = false;
   if (_menu->getType() == "List") goToListItemRolling(static_cast<List*>(_menu));
   else if (_menu->getType() == "Tile") {
-    if (getUIConfig().tileFixedLayout) resetDirect();
+    if (getUIConfig().tileFixedLayout) {
+      if (_menu->selectIndex < tileFirst) tileFirst = _menu->selectIndex;
+      else if (_menu->selectIndex >= tileFirst + 4U) tileFirst = _menu->selectIndex - 3U;
+      go(tileFirst * (systemConfig.screenWeight / 4.0f), 0);
+    }
     else goToTileItem(_menu->selectIndex);
   }
 

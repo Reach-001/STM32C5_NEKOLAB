@@ -6,8 +6,7 @@ namespace ui_lab {
 namespace {
 
 constexpr Entry categories[] = {
-  {"Display", Page::display}, {"Input", Page::input}, {"Widgets", Page::widgets},
-  {"Toggles", Page::toggles}, {"Animated", Page::animated},
+  {"Display", Page::display}, {"Input", Page::input}, {"Widgets", Page::widgets}, {"Toggles", Page::toggles},
 };
 constexpr Entry display_tests[] = {
   {"Solid colors", Page::colors}, {"Gray steps", Page::gray}, {"Pixel grid", Page::grid},
@@ -19,7 +18,6 @@ constexpr Entry colors[] = {
 constexpr Entry widgets[] = {{"Basic controls", Page::basic}, {"Confirm dialog", Page::dialog}};
 constexpr Entry basic[] = {{"Switch", Page::toggle}, {"Slider", Page::slider}};
 constexpr Entry toggles[] = {{"Check list", Page::checklist}, {"Option row", Page::options}, {"Radio set", Page::radio}};
-constexpr Entry animated[] = {{"Progress", Page::progress}, {"Stepper", Page::stepper}, {"Bars", Page::bars}};
 
 template <unsigned N>
 constexpr PageInfo menu(const char *title, Page parent, unsigned depth, const Entry (&entries)[N])
@@ -54,10 +52,6 @@ constexpr PageInfo pages[] = {
   leaf("CHECK LIST", Page::toggles, 3),
   leaf("OPTION ROW", Page::toggles, 3),
   leaf("RADIO SET", Page::toggles, 3),
-  menu("ANIMATED", Page::root, 2, animated),
-  leaf("PROGRESS", Page::animated, 3),
-  leaf("STEPPER", Page::animated, 3),
-  leaf("BARS", Page::animated, 3),
 };
 static_assert(sizeof(pages) / sizeof(pages[0]) == static_cast<unsigned>(Page::count));
 
@@ -129,33 +123,17 @@ bool State::input(ui_event_t event)
       }
       break;
     case Page::checklist:
-      // 旋转到清单项，短按切换勾选状态
-      move(index, check_count, event);
+      move(index, 4U, event);
       if (event == UI_ENTER) checks ^= static_cast<uint8_t>(1U << index);
       break;
     case Page::options:
-      // 旋转修改数值并按 10% 档就近对齐，短按恢复默认值
       if (event == UI_NEXT) value = static_cast<uint8_t>(std::min<unsigned>(100U, value + 10U));
       else if (event == UI_PREVIOUS) value = static_cast<uint8_t>(value >= 10U ? value - 10U : 0U);
       else if (event == UI_ENTER) value = 50U;
       break;
     case Page::radio:
-      // 单选组：旋转移动焦点，短按选中当前项
-      move(index, radio_count, event);
+      move(index, 3U, event);
       if (event == UI_ENTER) radio = static_cast<uint8_t>(index);
-      break;
-    case Page::progress:
-      // 进度由动画循环推进；旋转直接设定数值，短按由容器切换暂停
-      if (event == UI_NEXT) value = static_cast<uint8_t>(std::min<unsigned>(100U, value + 5U));
-      else if (event == UI_PREVIOUS) value = static_cast<uint8_t>(value >= 5U ? value - 5U : 0U);
-      break;
-    case Page::stepper:
-      // 以 5 为步长递增，到 100 后再按一次回到 0，保证数值不越界
-      if (event == UI_ENTER)
-        value = static_cast<uint8_t>(value >= 100U ? 0U : std::min<unsigned>(100U, value + 5U));
-      break;
-    case Page::bars:
-      // 计时基准由渲染循环维护，短按由容器切换暂停
       break;
     default:
       break;

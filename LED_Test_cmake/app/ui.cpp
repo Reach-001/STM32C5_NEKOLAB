@@ -19,7 +19,8 @@ namespace {
 
 constexpr unsigned tile_rows = (LCD_HEIGHT + 7U) / 8U;
 constexpr unsigned frame_bytes = LCD_WIDTH * tile_rows;
-constexpr unsigned strip_rows = 4;
+constexpr unsigned strip_rows = 8;
+constexpr unsigned color_cell_rows = 4;
 constexpr unsigned render_interval_ms = 20;
 constexpr unsigned input_render_min_ms = 10;
 constexpr unsigned margin = 10;
@@ -32,15 +33,17 @@ constexpr unsigned transition_top = 28;
 constexpr unsigned transition_ms = 190;
 constexpr unsigned color_width = 8;
 constexpr unsigned color_columns = LCD_WIDTH / color_width;
-constexpr unsigned color_rows = (LCD_HEIGHT + strip_rows - 1U) / strip_rows;
+constexpr unsigned color_rows = (LCD_HEIGHT + color_cell_rows - 1U) / color_cell_rows;
 constexpr uint16_t background = 0x0843;
-enum Tone : uint8_t { neutral, blue, mint, amber, rose, slate, test_red, test_green, test_blue, test_white, gray_base };
+enum Tone : uint8_t { neutral, blue, mint, amber, rose, slate, test_red, test_green, test_blue, test_white,
+                      benchmark_a, benchmark_b, gray_base };
 constexpr unsigned gray_steps = 15;
 
 constexpr auto make_palette()
 {
   std::array<uint16_t, gray_base + gray_steps> palette{
-    0xEFFF, 0x7DDF, 0x6F58, 0xFDF2, 0xFCB7, 0x94D3, 0xF800, 0x07E0, 0x001F, 0xFFFF
+    0xEFFF, 0x7DDF, 0x6F58, 0xFDF2, 0xFCB7, 0x94D3, 0xF800, 0x07E0, 0x001F, 0xFFFF,
+    0x632C, 0x6B6D
   };
   for (unsigned i = 0; i < gray_steps; ++i)
   {
@@ -51,8 +54,8 @@ constexpr auto make_palette()
 }
 
 constexpr auto foreground = make_palette();
-enum HomeItem : unsigned { home_uart, home_periph, home_system, home_tests, home_count };
-constexpr std::array<Tone, home_count> page_tone{blue, mint, amber, rose};
+enum HomeItem : unsigned { home_uart, home_periph, home_system, home_tests, home_demo1, home_demo2, home_demo3, home_fps, home_fields, home_count };
+constexpr std::array<Tone, home_count> page_tone{blue, mint, amber, rose, blue, mint, amber, rose, blue};
 
 uint8_t canvas[frame_bytes];
 uint8_t displayed[frame_bytes];
@@ -66,34 +69,11 @@ Slide slide;
 alignas(uint32_t) uint8_t strip[LCD_WIDTH * strip_rows * 2U];
 u8g2_t graphics;
 bool displayed_valid, flushing, input_pending;
+bool benchmark_interlaced, benchmark_field_odd;
 unsigned next_y, next_x;
 uint32_t last_render, fps_since;
 unsigned updated_frames, current_fps;
 bool content_written;
-
-/* —— 自绘页面的周期动画 —— */
-uint32_t bar_since;            // 条形图基准时刻
-uint32_t bar_elapsed;          // 暂停时冻结的经过时间
-bool bar_paused;               // 进度/条形图暂停标志
-bool bar_tick_init;            // 首次进入动画页时把时间基准对齐到当前时刻
-constexpr uint32_t bar_period_ms = 2400;
-constexpr uint32_t progress_step_ms = 40;  // 进度条每 tick 前进 1%
-uint32_t progress_at;
-
-/* 暂停 / 继续：冻结或续接条形图计时 */
-void toggle_pause(uint32_t now)
-{
-  if (bar_paused)
-  {
-    bar_since = now - bar_elapsed;
-    bar_paused = false;
-  }
-  else
-  {
-    bar_elapsed = now - bar_since;
-    bar_paused = true;
-  }
-}
 
 u8g2_uint_t coordinate(float value)
 {
@@ -112,7 +92,7 @@ void accent(int x, int y, int width, int height, Tone tone)
   }
   const unsigned first_column = left / color_width;
   const unsigned last_column = (right - 1U) / color_width;
-  for (unsigned row = top / strip_rows; row <= (bottom - 1U) / strip_rows; ++row)
+  for (unsigned row = top / color_cell_rows; row <= (bottom - 1U) / color_cell_rows; ++row)
   {
     std::memset(colors + row * color_columns + first_column, tone, last_column - first_column + 1U);
   }
@@ -121,26 +101,64 @@ void accent(int x, int y, int width, int height, Tone tone)
 void start_flush()
 {
   next_x = 0;
-  next_y = 0;
+  next_y = benchmark_interlaced && benchmark_field_odd ? 1U : 0U;
   flushing = true;
   content_written = false;
 }
 
 void flush_strip()
 {
+  if (benchmark_interlaced)
+  {
+    if (next_y >= LCD_HEIGHT)
+    {
+      flushing = false;
+      benchmark_field_odd = !benchmark_field_odd;
+      ++updated_frames;
+      return;
+    }
+    const unsigned tile_offset = (next_y / 8U) * LCD_WIDTH;
+    const unsigned color_offset = (next_y / color_cell_rows) * color_columns;
+    const unsigned pixel_mask = 1U << (next_y % 8U);
+    unsigned offset = 0;
+    for (unsigned cell = 0; cell < color_columns; ++cell)
+    {
+      const uint16_t color = foreground[colors[color_offset + cell]];
+      for (unsigned x = cell * color_width; x < (cell + 1U) * color_width; ++x)
+      {
+        const uint16_t pixel = canvas[tile_offset + x] & pixel_mask ? color : background;
+        strip[offset++] = static_cast<uint8_t>(pixel >> 8U);
+        strip[offset++] = static_cast<uint8_t>(pixel);
+      }
+    }
+    if (!tft_write_rgb565(0, next_y, LCD_WIDTH, 1, strip))
+    {
+      flushing = false;
+      displayed_valid = false;
+      console_report("TFT UI: refresh failed");
+      return;
+    }
+    next_y += 2U;
+    return;
+  }
   while (next_y < LCD_HEIGHT)
   {
     const unsigned count = std::min<unsigned>(strip_rows, LCD_HEIGHT - next_y);
     const unsigned mask = ((1U << count) - 1U) << (next_y % 8U);
     const unsigned tile_offset = (next_y / 8U) * LCD_WIDTH;
-    const unsigned color_offset = (next_y / strip_rows) * color_columns;
     const auto changed = [&](unsigned cell) {
-      const bool retint = colors[color_offset + cell] != displayed_colors[color_offset + cell];
       const unsigned start = tile_offset + cell * color_width;
+      unsigned retint_mask = 0;
+      for (unsigned y = next_y; y < next_y + count; y += color_cell_rows)
+      {
+        const unsigned color_index = (y / color_cell_rows) * color_columns + cell;
+        const unsigned bits = std::min<unsigned>(color_cell_rows, next_y + count - y);
+        if (colors[color_index] != displayed_colors[color_index])
+          retint_mask |= ((1U << bits) - 1U) << (y % 8U);
+      }
       for (unsigned x = start; x < start + color_width; ++x)
       {
-        if (((canvas[x] ^ displayed[x]) & mask) != 0U || (retint && (canvas[x] & mask) != 0U))
-          return true;
+        if ((((canvas[x] ^ displayed[x]) & mask) | (canvas[x] & retint_mask)) != 0U) return true;
       }
       return false;
     };
@@ -168,12 +186,17 @@ void flush_strip()
     unsigned offset = 0;
     for (unsigned y = next_y; y < next_y + count; ++y)
     {
-      for (unsigned x = first; x < end; ++x)
+      const unsigned color_offset = (y / color_cell_rows) * color_columns;
+      const unsigned pixel_mask = 1U << (y % 8U);
+      for (unsigned cell = first_cell; cell < end_cell; ++cell)
       {
-        const uint16_t color = canvas[tile_offset + x] & (1U << (y % 8U))
-            ? foreground[colors[color_offset + x / color_width]] : background;
-        strip[offset++] = static_cast<uint8_t>(color >> 8U);
-        strip[offset++] = static_cast<uint8_t>(color);
+        const uint16_t color = foreground[colors[color_offset + cell]];
+        for (unsigned x = cell * color_width; x < (cell + 1U) * color_width; ++x)
+        {
+          const uint16_t pixel = canvas[tile_offset + x] & pixel_mask ? color : background;
+          strip[offset++] = static_cast<uint8_t>(pixel >> 8U);
+          strip[offset++] = static_cast<uint8_t>(pixel);
+        }
       }
     }
 
@@ -185,14 +208,18 @@ void flush_strip()
       return;
     }
 
-    // Keep the pixel cache in sync so navigation can replace an unfinished frame.
+    // Keep the pixel cache in sync with each transmitted strip.
     for (unsigned x = first; x < end; ++x)
     {
       const unsigned index = tile_offset + x;
       displayed[index] = (displayed[index] & ~mask) | (canvas[index] & mask);
     }
-    std::memcpy(displayed_colors + color_offset + first_cell, colors + color_offset + first_cell,
-                end_cell - first_cell);
+    for (unsigned y = next_y; y < next_y + count; y += color_cell_rows)
+    {
+      const unsigned color_offset = (y / color_cell_rows) * color_columns;
+      std::memcpy(displayed_colors + color_offset + first_cell, colors + color_offset + first_cell,
+                  end_cell - first_cell);
+    }
     content_written |= next_y >= header_line || first < fps_column;
     next_x = end_cell;
     return;
@@ -273,7 +300,7 @@ void compose_slide(uint32_t now)
     slide_row(canvas + offset, outgoing + offset, LCD_WIDTH, cells * color_width, mask);
   }
 
-  for (unsigned row = transition_top / strip_rows; row < footer_line / strip_rows; ++row)
+  for (unsigned row = transition_top / color_cell_rows; row < footer_line / color_cell_rows; ++row)
   {
     const unsigned offset = row * color_columns;
     slide_row(colors + offset, outgoing_colors + offset, color_columns, cells, 0xFF);
@@ -373,7 +400,7 @@ astra::List *controls;
 astra::List *uart_menu;
 enum class Detail {
   none, system, adc, pwm, duty, uart_setup, uart_baud, uart_format, uart_traffic,
-  buzzer, buzzer_tone, buzzer_volume, rgb, rgb_brightness, tests
+  buzzer, buzzer_tone, buzzer_volume, rgb, rgb_brightness, tests, fps_benchmark, fps_fields
 };
 Detail detail;
 ui_lab::State lab;
@@ -381,6 +408,7 @@ unsigned uart_port, uart_row, uart_choice, pwm_row;
 bool started, uart_busy;
 unsigned buzzer_row, rgb_row, selected_tone;
 uint8_t selected_level;
+bool benchmark_phase;
 
 void text(unsigned x, unsigned y, const char *line)
 {
@@ -413,6 +441,27 @@ void page_footer(const char *left, const char *right)
   right_text(LCD_WIDTH - margin, 130, right);
 }
 
+void draw_fps_benchmark()
+{
+  if (!benchmark_interlaced || !benchmark_field_odd) benchmark_phase = !benchmark_phase;
+  accent(0, 0, LCD_WIDTH, LCD_HEIGHT, benchmark_phase ? benchmark_a : benchmark_b);
+  HAL::drawBox(0, 0, LCD_WIDTH, LCD_HEIGHT);
+  HAL::setDrawType(2);
+  HAL::setFont(u8g2_font_9x15B_mr);
+  text(margin, 24, benchmark_interlaced ? "INTERLACED" : "FULL SCREEN FPS");
+  char value[24];
+  std::snprintf(value, sizeof(value), benchmark_interlaced ? "%u FIELDS/s" : "%u FPS", current_fps);
+  text(margin, 57, value);
+  if (benchmark_interlaced)
+  {
+    std::snprintf(value, sizeof(value), "%u FRAMES/s", current_fps / 2U);
+    text(margin, 82, value);
+  }
+  HAL::setFont(u8g2_font_8x13_mr);
+  text(margin, 126, "USER: Back");
+  HAL::setDrawType(1);
+}
+
 void status_row(unsigned y, const char *label, const char *value, Tone tone = neutral)
 {
   text(margin, y, label);
@@ -427,53 +476,58 @@ unsigned baud_index(uint32_t rate)
   return 0;
 }
 
-void select_row(float y)
+void select_row(unsigned y, Tone tone = mint)
 {
   const int top = static_cast<int>(y) - 11;
-  accent(0, top, LCD_WIDTH, 15, mint);
+  accent(0, top, LCD_WIDTH, 15, tone);
   HAL::setDrawType(2);
   HAL::drawRBox(4, top, LCD_WIDTH - 8, 15, 2);
   HAL::setDrawType(1);
 }
 
-/* —— 自绘页的平滑选择框 ——
- * 帧频依赖的固定比例缓动在实际刷新率下太快或太慢，这里改成时间基指数逼近：
- * 每经过 time_constant_ms，剩余距离约衰减到 1/e。 */
-float menu_sel_y;                 // 选择框当前纵坐标（带小数，逐帧逼近）
-const void *menu_sel_owner;       // 当前选择框所属页面标识
-bool menu_sel_owner_set;          // 是否已记录页面标识
-bool menu_sel_moving;             // 本帧选择框仍在移动，需要继续刷新
-uint32_t menu_sel_at;             // 上次缓动时刻
-constexpr uint32_t menu_sel_time_constant_ms = 70; // 约 0.3s 收敛到 1 像素内
+float menu_sel_y;
+ui_lab::Page menu_sel_page = ui_lab::Page::count;
+uint32_t menu_sel_at;
+bool menu_sel_moving;
 
-/* 列表类页面绘制时调用：owner 相同则缓动，换页则直接落位，避免选择框跨页飞行 */
-float animate_selector(unsigned target_y, const void *owner)
+unsigned animated_select_row(unsigned target_y)
 {
   const uint32_t now = HAL_GetTick();
-  const float target = static_cast<float>(target_y);
-  if (!menu_sel_owner_set || owner != menu_sel_owner)
+  if (menu_sel_page != lab.page)
   {
-    menu_sel_y = target;
-    menu_sel_owner = owner;
-    menu_sel_owner_set = true;
+    menu_sel_page = lab.page;
+    menu_sel_y = static_cast<float>(target_y);
     menu_sel_at = now;
-    return menu_sel_y;
+    return target_y;
   }
-  const float distance = target - menu_sel_y;
+  const float distance = static_cast<float>(target_y) - menu_sel_y;
+  const uint32_t elapsed = now - menu_sel_at;
+  menu_sel_at = now;
   if (std::fabs(distance) < 0.5f)
   {
-    // 静止期间同步时钟，避免下次移动时累计出一个过大的 dt 而瞬间跳行
-    menu_sel_y = target;
-    menu_sel_at = now;
-    return menu_sel_y;
+    menu_sel_y = static_cast<float>(target_y);
+    return target_y;
   }
-  // 指数衰减：dt 越大推进越多，与刷新率解耦
-  const float dt = static_cast<float>(now - menu_sel_at);
-  menu_sel_at = now;
-  menu_sel_y += distance * (1.0f - std::exp(-dt / static_cast<float>(menu_sel_time_constant_ms)));
-  if (std::fabs(target - menu_sel_y) < 0.5f) menu_sel_y = target;
-  menu_sel_moving = true;
-  return menu_sel_y;
+  menu_sel_y += distance * (1.0f - std::exp(-static_cast<float>(elapsed) / 70.0f));
+  if (std::fabs(static_cast<float>(target_y) - menu_sel_y) < 0.5f) menu_sel_y = static_cast<float>(target_y);
+  else menu_sel_moving = true;
+  return static_cast<unsigned>(menu_sel_y);
+}
+
+void draw_system()
+{
+  char value[23];
+  page_header("SYSTEM", amber);
+  std::snprintf(value, sizeof(value), "%lu MHz", (unsigned long)(SystemCoreClock / 1000000U));
+  status_row(41, "CPU", value);
+  std::snprintf(value, sizeof(value), "%lu s", (unsigned long)(HAL_GetTick() / 1000U));
+  status_row(57, "Uptime", value);
+  const auto errors = console_rx_errors();
+  std::snprintf(value, sizeof(value), "%lu", (unsigned long)errors);
+  status_row(73, "UART errors", value, errors == 0U ? neutral : rose);
+  status_row(89, "Flash", "Pending swap", amber);
+  status_row(105, "Logs", "UART terminal");
+  page_footer("", "USER: Back");
 }
 
 void draw_lab_menu(const ui_lab::PageInfo &page)
@@ -484,7 +538,7 @@ void draw_lab_menu(const ui_lab::PageInfo &page)
     text(margin, y, page.entries[i].label);
     right_text(LCD_WIDTH - margin, y, ">");
   }
-  select_row(animate_selector(41 + lab.cursor() * 16U, ui_lab::id(lab.page)));
+  select_row(animated_select_row(41 + lab.cursor() * 16U), rose);
   page_footer("Dial: Open", "USER: Back");
 }
 
@@ -535,7 +589,7 @@ void draw_lab_toggle()
   if (lab.enabled) widget.check();
   else widget.uncheck();
   text(margin, 61, "Sample switch");
-  accent(200, 48, 28, 20, lab.enabled ? mint : slate);
+  accent(200, 48, 28, 20, lab.enabled ? rose : slate);
   widget.renderIndicator(211, 51, origin);
   status_row(89, "Value", lab.enabled ? "ON" : "OFF");
 }
@@ -562,129 +616,86 @@ void draw_lab_dialog()
   text(58, 72, "Cancel");
   text(58, 94, "Confirm");
   const unsigned y = lab.cursor() == 0U ? 72U : 94U;
+  accent(42, y - 11, 153, 15, rose);
   HAL::setDrawType(2);
   HAL::drawRBox(42, y - 11, 153, 15, 2);
   HAL::setDrawType(1);
 }
 
-/* —— 新增组件：勾选清单 —— */
-void draw_checklist()
+void draw_lab_checklist()
 {
-  static const char *const labels[ui_lab::check_count] = {"UART", "ADC", "PWM", "RGB"};
-  for (unsigned i = 0; i < ui_lab::check_count; ++i)
+  static const char *const labels[] = {"UART", "ADC", "PWM", "RGB"};
+  for (unsigned i = 0; i < 4U; ++i)
   {
     const unsigned y = 41 + i * 16U;
-    const bool on = (lab.checks & (1U << i)) != 0U;
-    // 两格方框：勾选后仅左半格填充，右半格留空形成对照
-    HAL::drawFrame(10, static_cast<int>(y) - 10, 9, 9);
-    if (on)
-    {
-      HAL::setDrawType(2);
-      HAL::drawBox(11, static_cast<int>(y) - 9, 7, 7);
-      HAL::setDrawType(1);
-    }
-    text(margin + 10, y, labels[i]);
-    right_text(LCD_WIDTH - margin, y, on ? "ON" : "OFF");
+    HAL::drawFrame(10, y - 10, 9, 9);
+    if ((lab.checks & (1U << i)) != 0U) HAL::drawBox(11, y - 9, 7, 7);
+    text(30, y, labels[i]);
+    right_text(LCD_WIDTH - margin, y, (lab.checks & (1U << i)) != 0U ? "ON" : "OFF");
   }
-  select_row(animate_selector(41 + lab.cursor() * 16U, ui_lab::id(lab.page)));
-  page_footer("Dial: Select", "USER: Back");
+  select_row(animated_select_row(41 + lab.cursor() * 16U), rose);
 }
 
-/* —— 新增组件：选项行（数值条 + 刻度） —— */
-void draw_options()
+void draw_lab_options()
 {
-  const unsigned x0 = 16, bar_w = 208;
+  constexpr unsigned x = 16, width = 208;
+  char value[8];
+  std::snprintf(value, sizeof(value), "%u%%", (unsigned)lab.value);
   text(margin, 42, "Level");
-  char hint[8];
-  std::snprintf(hint, sizeof(hint), "%u%%", (unsigned)lab.value);
-  right_text(LCD_WIDTH - margin, 42, hint);
-  accent(x0 + 2, 54, bar_w * lab.value / 100U, 12, mint);
-  HAL::drawRFrame(x0, 53, bar_w, 14, 3);
-  for (unsigned i = 0; i <= 10; ++i)
-  {
-    const unsigned x = x0 + bar_w * i / 10U;
-    HAL::drawVLine(x, 70, (i % 5U == 0U) ? 5U : 3U);
-  }
-  HAL::drawVLine(x0 + bar_w * lab.value / 100U, 50, 3);
+  right_text(LCD_WIDTH - margin, 42, value);
+  accent(x + 2, 54, width * lab.value / 100U, 12, rose);
+  HAL::drawRFrame(x, 53, width, 14, 3);
+  for (unsigned i = 0; i <= 10; ++i) HAL::drawVLine(x + width * i / 10U, 70, i % 5U == 0U ? 5U : 3U);
   page_footer("Dial: Adjust", "USER: Back");
 }
 
-/* —— 新增组件：单选组 —— */
-void draw_radio()
+void draw_lab_radio()
 {
-  static const char *const labels[ui_lab::radio_count] = {"Off", "Low", "High"};
-  for (unsigned i = 0; i < ui_lab::radio_count; ++i)
+  static const char *const labels[] = {"Off", "Low", "High"};
+  for (unsigned i = 0; i < 3U; ++i)
   {
     const unsigned y = 41 + i * 18U;
-    const unsigned cy = y - 4U;
-    u8g2_DrawCircle(&graphics, 16, cy, 5, U8G2_DRAW_ALL);
-    if (lab.radio == i)
-    {
-      // 实心圆点：用圆角实心块代替 Disc（低频刷新时 Disc 会产生斜纹）
-      HAL::drawRBox(13, cy - 3, 7, 7, 3);
-    }
+    u8g2_DrawCircle(&graphics, 16, y - 4, 5, U8G2_DRAW_ALL);
+    if (lab.radio == i) HAL::drawRBox(13, y - 7, 7, 7, 3);
     text(28, y, labels[i]);
   }
-  select_row(animate_selector(41 + lab.cursor() * 18U, ui_lab::id(lab.page)));
-  page_footer("Dial: Select", "USER: Back");
+  select_row(animated_select_row(41 + lab.cursor() * 18U), rose);
 }
 
-/* —— 新增组件：进度条（周期动画 / 暂停） —— */
-void draw_progress()
+void draw_test_lab()
 {
-  char value[8];
-  std::snprintf(value, sizeof(value), "%u%%", (unsigned)lab.value);
-  status_row(46, "Progress", value, blue);
-  HAL::drawRFrame(16, 58, 208, 14, 3);
-  if (lab.value != 0U)
+  using ui_lab::Page;
+  const auto &page = ui_lab::info(lab.page);
+  page_header(page.title, rose);
+  if (page.count != 0U)
   {
-    accent(18, 60, 204U * lab.value / 100U, 10, blue);
-    HAL::drawBox(18, 60, 204U * lab.value / 100U, 10);
+    draw_lab_menu(page);
+    return;
   }
-  status_row(88, "Paused", bar_paused ? "YES" : "NO", bar_paused ? amber : slate);
-  page_footer("Dial: Pause", "USER: Back");
-}
 
-/* —— 新增组件：步进器 —— */
-void draw_stepper()
-{
-  HAL::drawRFrame(34, 40, 172, 40, 5);
-  // 两侧「-」「+」按钮：旋钮连续加减，比三角箭头更直观
-  HAL::drawRFrame(36, 52, 18, 17, 2);
-  HAL::drawRFrame(186, 52, 18, 17, 2);
-  HAL::drawHLine(42, 60, 7);
-  HAL::drawHLine(193, 60, 7);
-  HAL::drawVLine(196, 56, 9);
-  char value[8], count[14];
-  std::snprintf(value, sizeof(value), "%u", (unsigned)lab.value);
-  std::snprintf(count, sizeof(count), "%u step", (unsigned)(lab.value / 5U));
-  const unsigned width = u8g2_GetStrWidth(&graphics, value);
-  text(120U - width / 2U, 68, value);
-  status_row(100, "Count", count, mint);
-  page_footer("Dial: Step", "USER: Back");
-}
-
-/* —— 新增组件：条形图 —— */
-void draw_bars()
-{
-  // 相位错开的声波状条形，便于对照屏幕像素连续性
-  const float phase = std::fmod(static_cast<float>(HAL_GetTick() - bar_since), static_cast<float>(bar_period_ms))
-      / static_cast<float>(bar_period_ms) * 2.0f * 3.14159265f;
-  for (unsigned i = 0; i < 12; ++i)
+  const char *hint = "";
+  switch (lab.page)
   {
-    const float wave = 0.5f + 0.5f * std::sin(phase + static_cast<float>(i) * 0.6f);
-    const unsigned height = 6U + static_cast<unsigned>(wave * 46U);
-    const unsigned x = margin + i * 17U;
-    const unsigned top = footer_line - 6U - height;
-    accent(x, top, 11, height, bar_paused ? amber : mint);
-    HAL::drawFrame(x, top, 11, height);
-    HAL::drawBox(x + 2, top + 2, 7, height - 4);
+    case Page::red: draw_lab_color(test_red); break;
+    case Page::green: draw_lab_color(test_green); break;
+    case Page::blue: draw_lab_color(test_blue); break;
+    case Page::white: draw_lab_color(test_white); break;
+    case Page::black: draw_lab_color(gray_base); break;
+    case Page::gray: draw_gray_steps(); break;
+    case Page::grid: draw_pixel_grid(); break;
+    case Page::input: draw_input_test(); hint = "Turn or press"; break;
+    case Page::toggle: draw_lab_toggle(); hint = "Dial: Toggle"; break;
+    case Page::slider: draw_lab_slider(); hint = "Dial: Reset"; break;
+    case Page::dialog: draw_lab_dialog(); hint = "Dial: Apply"; break;
+    case Page::result:
+      status_row(64, "Selection", lab.confirmed ? "Confirmed" : "Canceled", lab.confirmed ? mint : amber);
+      break;
+    case Page::checklist: draw_lab_checklist(); hint = "Dial: Toggle"; break;
+    case Page::options: draw_lab_options(); hint = "Dial: Adjust"; break;
+    case Page::radio: draw_lab_radio(); break;
+    default: break;
   }
-  char value[20];
-  std::snprintf(value, sizeof(value), "%lu ms", (unsigned long)(HAL_GetTick() - bar_since));
-  status_row(40, "Elapsed", value);
-  status_row(56, "Paused", bar_paused ? "YES" : "NO", bar_paused ? amber : slate);
-  page_footer("Dial: Pause", "USER: Back");
+  page_footer(hint, "USER: Back");
 }
 
 void draw_adc()
@@ -718,7 +729,7 @@ void draw_pwm()
   status_row(66, "Output", s.pwm_ready ? (s.pwm_on ? "ON" : "OFF") : "Unavailable");
   std::snprintf(value, sizeof(value), "%u%%", (unsigned)s.pwm_duty);
   status_row(88, "Duty", value);
-  select_row(static_cast<float>(pwm_row == 0U ? 66 : 88));
+  select_row(pwm_row == 0U ? 66 : 88);
   page_footer("Dial: Select", "USER: Back");
 }
 
@@ -740,13 +751,13 @@ void draw_buzzer()
   const auto &state = *device_state();
   const auto &tone = device_buzzer_tones[state.buzzer_tone];
   char value[24];
-  page_header("BUZZER", amber);
+  page_header("BUZZER", mint);
   std::snprintf(value, sizeof(value), "%s %u Hz", tone.name, (unsigned)tone.frequency_hz);
   status_row(49, "Tone", value);
   std::snprintf(value, sizeof(value), "%u%%", (unsigned)state.buzzer_volume);
   status_row(69, "Volume", value, state.buzzer_volume == 0U ? slate : neutral);
   status_row(89, "Play", state.buzzer_ready ? "Test sound" : "Unavailable");
-  select_row(static_cast<float>(49 + buzzer_row * 20U));
+  select_row(49 + buzzer_row * 20U);
   page_footer("Dial: Select", "USER: Back");
 }
 
@@ -754,11 +765,11 @@ void draw_buzzer_tone()
 {
   const auto &tone = device_buzzer_tones[selected_tone];
   char value[24];
-  page_header("BUZZER TONE", amber);
+  page_header("BUZZER TONE", mint);
   status_row(49, "Preset", tone.name);
   std::snprintf(value, sizeof(value), "%u Hz", (unsigned)tone.frequency_hz);
   status_row(73, "Frequency", value);
-  select_row(static_cast<float>(49));
+  select_row(49);
   page_footer("Dial: Save", "USER: Back");
 }
 
@@ -770,7 +781,7 @@ void draw_rgb()
   status_row(53, "Color", state.rgb_ready ? device_rgb_name(state.rgb_index) : "Unavailable");
   std::snprintf(value, sizeof(value), "%u%%", (unsigned)state.rgb_brightness);
   status_row(77, "Brightness", value);
-  select_row(static_cast<float>(53 + rgb_row * 24U));
+  select_row(53 + rgb_row * 24U);
   page_footer("Dial: Select", "USER: Back");
 }
 
@@ -794,7 +805,7 @@ void draw_uart_setup()
   status_row(73, "Baud", value);
   status_row(89, "Format", uart_formats[u.format]);
   status_row(105, "Traffic", u.sending ? "Sending" : "View");
-  select_row(static_cast<float>(57 + uart_row * 16));
+  select_row(57 + uart_row * 16, blue);
   page_footer(uart_busy ? "UART busy" : "Dial: Select", "USER: Back");
 }
 
@@ -816,7 +827,7 @@ void draw_uart_setting()
   }
   status_row(52, "Current", current);
   status_row(78, "Turn to set", next);
-  select_row(static_cast<float>(78));
+  select_row(78, blue);
   page_footer(uart_busy ? "UART busy" : "Dial: Save", "USER: Back");
 }
 
@@ -848,7 +859,7 @@ void draw_uart_traffic()
               "USER: Back");
 }
 
-void decorate_home()
+void decorate_home(float camera_x)
 {
   const auto selected = home->selectIndex;
   page_header("STM32C5", page_tone[selected]);
@@ -856,73 +867,17 @@ void decorate_home()
   const auto icon_width = static_cast<unsigned>(astra::getUIConfig().tilePicWidth);
   for (unsigned i = 0; i < home->getItemNum(); ++i)
   {
-    const auto x = static_cast<int>(home->getItemPosition(i).x);
+    const auto x = static_cast<int>(home->getItemPosition(i).x + camera_x);
+    if (x <= -static_cast<int>(icon_width) || x >= static_cast<int>(LCD_WIDTH)) continue;
     accent(x - 4, home_icon_top - 4, icon_width + 8, icon_width + 8, page_tone[i]);
     const auto &label = home->childMenu[i]->title;
     const int width = u8g2_GetStrWidth(&graphics, label.c_str());
     const int label_x = x + (static_cast<int>(icon_width) - width) / 2;
     accent(label_x, 80, width, 16, i == selected ? page_tone[i] : slate);
-    text(label_x, 92, label.c_str());
+    if (label_x >= 0 && label_x + width <= static_cast<int>(LCD_WIDTH)) text(label_x, 92, label.c_str());
   }
 
   page_footer("Turn: Select", "Dial: Open");
-}
-
-/* System 页：纯状态展示，退出时整页横向滑出 */
-void draw_system()
-{
-  char value[23];
-  page_header("SYSTEM", amber);
-  std::snprintf(value, sizeof(value), "%lu MHz", (unsigned long)(SystemCoreClock / 1000000U));
-  status_row(41, "CPU", value);
-  std::snprintf(value, sizeof(value), "%lu s", (unsigned long)(HAL_GetTick() / 1000U));
-  status_row(57, "Uptime", value);
-  const auto errors = console_rx_errors();
-  std::snprintf(value, sizeof(value), "%lu", (unsigned long)errors);
-  status_row(73, "UART errors", value, errors == 0U ? neutral : rose);
-  status_row(89, "Flash", "Pending swap", amber);
-  status_row(105, "Logs", "UART terminal");
-  page_footer("", "USER: Back");
-}
-
-/* Test Lab 页面绘制入口：常规绘制与滑动期间的旧帧重绘共用 */
-void draw_test_lab()
-{
-  using ui_lab::Page;
-  const auto &page = ui_lab::info(lab.page);
-  page_header(page.title, mint);
-  if (page.count != 0U)
-  {
-    draw_lab_menu(page);
-    return;
-  }
-
-  const char *hint = "";
-  switch (lab.page)
-  {
-    case Page::red: draw_lab_color(test_red); break;
-    case Page::green: draw_lab_color(test_green); break;
-    case Page::blue: draw_lab_color(test_blue); break;
-    case Page::white: draw_lab_color(test_white); break;
-    case Page::black: draw_lab_color(gray_base); break;
-    case Page::gray: draw_gray_steps(); break;
-    case Page::grid: draw_pixel_grid(); break;
-    case Page::input: draw_input_test(); hint = "Turn or press"; break;
-    case Page::toggle: draw_lab_toggle(); hint = "Dial: Toggle"; break;
-    case Page::slider: draw_lab_slider(); hint = "Dial: Reset"; break;
-    case Page::dialog: draw_lab_dialog(); hint = "Dial: Apply"; break;
-    case Page::checklist: draw_checklist(); return;   // 自带页脚
-    case Page::options: draw_options(); return;
-    case Page::radio: draw_radio(); return;
-    case Page::progress: draw_progress(); return;
-    case Page::stepper: draw_stepper(); return;
-    case Page::bars: draw_bars(); return;
-    case Page::result:
-      status_row(64, "Selection", lab.confirmed ? "Confirmed" : "Canceled", lab.confirmed ? mint : amber);
-      break;
-    default: break;
-  }
-  page_footer(hint, "USER: Back");
 }
 
 void decorate_controls()
@@ -939,6 +894,10 @@ void decorate_uart_menu()
 {
   page_header("UART PORTS", blue);
   const auto &config = astra::getUIConfig();
+  const int y = static_cast<int>(launcher.getSelector()->y + launcher.getCamera()->y);
+  const int top = std::max<int>(controls_top, y);
+  const int end = std::min<int>(footer_line, y + config.listLineHeight);
+  accent(0, top, 176, end - top, blue);
   for (unsigned i = 0; i < UART_PORT_COUNT; ++i)
   {
     const int y = static_cast<int>(uart_menu->getItemPosition(i).y + launcher.getCamera()->y
@@ -956,7 +915,7 @@ std::vector<unsigned char> icon(HomeItem item)
 {
   constexpr unsigned width = 40, height = 40;
   std::vector<unsigned char> bitmap(width * height / 8U);
-  auto rect = [&bitmap, width](unsigned x0, unsigned y0, unsigned w, unsigned h)
+  auto rect = [&bitmap,width](unsigned x0, unsigned y0, unsigned w, unsigned h)
   {
     for (unsigned y = y0; y < y0 + h; ++y)
       for (unsigned x = x0; x < x0 + w; ++x)
@@ -981,12 +940,17 @@ std::vector<unsigned char> icon(HomeItem item)
     rect(6, 6, 28, 2); rect(6, 30, 28, 2); rect(6, 6, 2, 26); rect(32, 6, 2, 26);
     rect(12, 21, 4, 6); rect(18, 15, 4, 12); rect(24, 11, 4, 16); rect(14, 35, 12, 2);
   }
+  else if (item == home_fps || item == home_fields)
+  {
+    rect(5, 30, 30, 2);
+    rect(7, 23, 4, 7); rect(14, 17, 4, 13); rect(21, 10, 4, 20); rect(28, 5, 4, 25);
+  }
   else
   {
-    // Tests：文档+勾选框，和另外三个入口的「线框」风格一致
-    rect(9, 6, 22, 2); rect(9, 28, 26, 2); rect(9, 6, 2, 24); rect(31, 6, 2, 30);
-    rect(13, 12, 12, 2); rect(13, 18, 8, 2);
-    rect(13, 25, 2, 2); rect(15, 27, 2, 2); rect(17, 29, 4, 2);
+    rect(8, 7, 24, 2); rect(8, 32, 24, 2); rect(8, 7, 2, 27); rect(30, 7, 2, 27);
+    rect(15, 4, 10, 5);
+    for (unsigned i = 0; i < 5; ++i) rect(13 + i, 19 + i, 3, 2);
+    for (unsigned i = 0; i < 9; ++i) rect(18 + i, 24 - i, 3, 2);
   }
   return bitmap;
 }
@@ -1022,6 +986,12 @@ extern "C" void ui_init(void)
   static astra::List outputs("Periph", icon(home_periph));
   static astra::List system("System", icon(home_system));
   static astra::List tests("Tests", icon(home_tests));
+  static astra::List demo1("Demo 1", icon(home_demo1)), demo2("Demo 2", icon(home_demo2)), demo3("Demo 3", icon(home_demo3));
+  static astra::List fps("FPS", icon(home_fps));
+  static astra::List fields("Fields", icon(home_fields));
+  static astra::List d1a("Item 1"), d1b("Item 2"), d1c("Item 3"), d1d("Item 4"), d1e("Item 5");
+  static astra::List d2a("Item 1"), d2b("Item 2"), d2c("Item 3"), d2d("Item 4"), d2e("Item 5");
+  static astra::List d3a("Item 1"), d3b("Item 2"), d3c("Item 3"), d3d("Item 4"), d3e("Item 5");
   static astra::List adc("ADC"), pwm("PWM"), buzzer("Buzzer"), rgb("RGB LED");
   static astra::List u1("USART1"), u2("USART2"), u4("UART4"), u5("UART5");
   home = &menu;
@@ -1032,6 +1002,17 @@ extern "C" void ui_init(void)
   menu.addItem(&outputs);
   menu.addItem(&system);
   menu.addItem(&tests);
+  menu.addItem(&demo1);
+  menu.addItem(&demo2);
+  menu.addItem(&demo3);
+  menu.addItem(&fps);
+  menu.addItem(&fields);
+  for (auto *item : {&d1a, &d1b, &d1c, &d1d, &d1e}) demo1.addItem(item);
+  for (auto *item : {&d2a, &d2b, &d2c, &d2d, &d2e}) demo2.addItem(item);
+  for (auto *item : {&d3a, &d3b, &d3c, &d3d, &d3e}) demo3.addItem(item);
+  demo1.refreshBoundary(0, 3);
+  demo2.refreshBoundary(0, 3);
+  demo3.refreshBoundary(0, 3);
   ports.addItem(&u1);
   ports.addItem(&u2);
   ports.addItem(&u4);
@@ -1167,23 +1148,9 @@ static void handle_detail(ui_event_t event)
   {
     if (detail == Detail::tests)
     {
-      // 动画类页面：旋转与短按合并为「暂停 / 继续」，返回键仍交给 Test Lab 处理
-      if (ui_lab::animated(lab.page))
-      {
-        if (event == UI_ENTER || event == UI_PREVIOUS || event == UI_NEXT)
-        {
-          toggle_pause(HAL_GetTick());
-          return;
-        }
-      }
       if (!lab.input(event)) detail = Detail::none;
     }
-    else if (detail == Detail::system)
-    {
-      // 状态页：短按或返回退出
-      if (back || enter) detail = Detail::none;
-    }
-    else if (back)
+    else if (back || (enter && detail == Detail::system))
     {
       detail = Detail::none;
     }
@@ -1226,6 +1193,16 @@ static void route_input(ui_event_t event)
       case home_periph: (void)launcher.open(); break;
       case home_system: detail = Detail::system; break;
       case home_tests: lab.page = ui_lab::Page::root; detail = Detail::tests; break;
+      case home_fps:
+      case home_fields:
+        benchmark_phase = false;
+        benchmark_field_odd = false;
+        benchmark_interlaced = menu->selectIndex == home_fields;
+        fps_since = HAL_GetTick();
+        updated_frames = current_fps = 0;
+        detail = benchmark_interlaced ? Detail::fps_fields : Detail::fps_benchmark;
+        break;
+      default: (void)launcher.open(); break;
     }
   }
   else if (menu == uart_menu)
@@ -1253,6 +1230,8 @@ static unsigned page_depth()
   {
     case Detail::none: return launcher.getCurrentMenu() == home ? 0U : 1U;
     case Detail::system: return 1U;
+    case Detail::fps_benchmark: return 1U;
+    case Detail::fps_fields: return 1U;
     case Detail::tests: return ui_lab::info(lab.page).depth;
     case Detail::adc:
     case Detail::pwm:
@@ -1275,15 +1254,30 @@ extern "C" void ui_input(ui_event_t event)
   const auto lab_before = lab.page;
   const unsigned depth_before = page_depth();
   route_input(event);
+  if (detail_before == Detail::fps_fields && detail == Detail::none)
+  {
+    benchmark_interlaced = false;
+    flushing = false;
+    displayed_valid = false;
+    slide = Slide::none;
+  }
+  if ((detail_before == Detail::system || detail_before == Detail::tests || detail_before == Detail::fps_benchmark
+       || detail_before == Detail::fps_fields)
+      && detail == Detail::none)
+  {
+    auto *selector = launcher.getSelector();
+    const auto &config = astra::getUIConfig();
+    selector->x = config.listTextMargin - config.selectorMargin;
+    selector->y = controls_top;
+    selector->w = 80;
+    selector->h = config.listLineHeight;
+    selector->inject(home);
+  }
   if (detail_before != detail || menu_before != launcher.getCurrentMenu()
       || (detail == Detail::tests && lab_before != lab.page))
   {
     begin_slide(HAL_GetTick(), page_depth() > depth_before ? Slide::enter : Slide::back);
   }
-  /* 每次进入动画页都重置时间基准 */
-  if (detail == Detail::tests && ui_lab::animated(lab.page)
-      && (detail_before != Detail::tests || lab_before != lab.page))
-    bar_tick_init = false;
 }
 
 extern "C" void ui_poll(uint32_t now, bool display_available)
@@ -1302,44 +1296,17 @@ extern "C" void ui_poll(uint32_t now, bool display_available)
     slide = Slide::none;
     return;
   }
+  menu_sel_moving = false;
   const uint32_t elapsed = now - last_render;
-  /* 进入动画页时把时间基准对齐当前时刻，避免用 0 起算而一次性追赶 */
-  if (detail == Detail::tests && ui_lab::animated(lab.page) && !bar_tick_init)
-  {
-    progress_at = now;
-    bar_since = now;
-    bar_elapsed = 0;
-    bar_paused = false;
-    bar_tick_init = true;
-  }
-  /* 周期动画页：按时间自动推进进度；平滑选择框仍在移动时也要续帧 */
-  if (detail == Detail::tests && ui_lab::animated(lab.page))
-  {
-    if (lab.page == ui_lab::Page::progress && !bar_paused)
-    {
-      while (now - progress_at >= progress_step_ms)
-      {
-        progress_at += progress_step_ms;
-        lab.value = static_cast<uint8_t>(lab.value >= 100U ? 0U : lab.value + 1U);
-      }
-    }
-    else if (bar_paused)
-    {
-      progress_at = now;  // 暂停期间不累积欠账，继续时从当前时刻接着走
-    }
-    if (!bar_paused) input_pending = true;
-  }
-  if (menu_sel_moving) input_pending = true;
   const bool redraw = input_pending && elapsed >= input_render_min_ms;
-  if (flushing && (!redraw || !displayed_valid))
+  if (flushing)
   {
     flush_strip();
     return;
   }
-  if (!redraw && elapsed < render_interval_ms) return;
+  if (detail != Detail::fps_benchmark && detail != Detail::fps_fields && !redraw && elapsed < render_interval_ms) return;
   last_render = now;
   input_pending = false;
-  menu_sel_moving = false;  // 本帧绘制会重新判定是否仍需续帧
 
   HAL::canvasClear();
   std::memset(colors, neutral, sizeof(colors));
@@ -1348,6 +1315,8 @@ extern "C" void ui_poll(uint32_t now, bool display_available)
   {
     case Detail::system: draw_system(); break;
     case Detail::tests: draw_test_lab(); break;
+    case Detail::fps_benchmark: draw_fps_benchmark(); break;
+    case Detail::fps_fields: draw_fps_benchmark(); break;
     case Detail::adc: draw_adc(); break;
     case Detail::pwm: draw_pwm(); break;
     case Detail::uart_setup: draw_uart_setup(); break;
@@ -1357,14 +1326,17 @@ extern "C" void ui_poll(uint32_t now, bool display_available)
     case Detail::duty: draw_level("PWM DUTY", "PC15 1 kHz", mint); break;
     case Detail::buzzer: draw_buzzer(); break;
     case Detail::buzzer_tone: draw_buzzer_tone(); break;
-    case Detail::buzzer_volume: draw_level("BUZZER VOLUME", "Software level", amber); break;
+    case Detail::buzzer_volume: draw_level("BUZZER VOLUME", "Software level", mint); break;
     case Detail::rgb: draw_rgb(); break;
     case Detail::rgb_brightness: draw_level("RGB BRIGHTNESS", "LED level", mint); break;
     case Detail::none:
       if (launcher.getCurrentMenu() == home)
       {
+        const float camera_x = launcher.getCamera()->x;
+        u8g2_SetClipWindow(&graphics, 0, controls_top, LCD_WIDTH, footer_line);
         launcher.update();
-        decorate_home();
+        u8g2_SetMaxClipWindow(&graphics);
+        decorate_home(camera_x);
       }
       else
       {
@@ -1372,10 +1344,20 @@ extern "C" void ui_poll(uint32_t now, bool display_available)
         launcher.update();
         u8g2_SetMaxClipWindow(&graphics);
         if (launcher.getCurrentMenu() == uart_menu) decorate_uart_menu();
-        else decorate_controls();
+        else if (launcher.getCurrentMenu() == controls) decorate_controls();
+        else {
+          const Tone tone = page_tone[home->selectIndex];
+          page_header(launcher.getCurrentMenu()->title.c_str(), tone);
+          const int y = static_cast<int>(launcher.getSelector()->y + launcher.getCamera()->y);
+          const int top = std::max<int>(controls_top, y);
+          const int end = std::min<int>(footer_line, y + astra::getUIConfig().listLineHeight);
+          accent(0, top, 176, end - top, tone);
+          page_footer("Turn: Select", "USER: Back");
+        }
       }
       break;
   }
   compose_slide(HAL_GetTick());
   start_flush();
+  if (menu_sel_moving) input_pending = true;
 }

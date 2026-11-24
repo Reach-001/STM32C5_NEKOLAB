@@ -10,6 +10,8 @@ include(cmake/${TOOLCHAIN_FILE})
 
 project(LED_Test)
 add_executable(LED_Test)
+set_property(TARGET LED_Test APPEND PROPERTY LINK_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/user_modifiable/Device/STM32C542CCU6/stm32c542xc_flash.ld")
 include(cmake/files.cmake)
 include(cmake/flags.cmake)
 include(cmake/components.cmake)
@@ -36,7 +38,8 @@ target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
   third_party/astra third_party/astra/u8g2 third_party/embedded_cli
 )
 target_compile_options(${PROJECT_NAME} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17>)
-set_source_files_properties(${ASTRA_SOURCES} app/ui.cpp app/ui_lab.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+set_source_files_properties(${ASTRA_SOURCES} app/ui_lab.cpp PROPERTIES COMPILE_OPTIONS "-Os")
+set_source_files_properties(app/ui.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 
 target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional include directories here

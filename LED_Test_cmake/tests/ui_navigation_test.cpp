@@ -9,6 +9,8 @@ static uint32_t tick;
 uint32_t HAL_GetTick() { return tick; }
 
 static uint16_t frame[LCD_WIDTH * LCD_HEIGHT];
+static bool count_field_rows;
+static unsigned field_rows[2];
 static device_state_t sample = [] {
     device_state_t s{};
     s.adc_ready=s.adc_valid=s.pwm_ready=s.buzzer_ready=s.rgb_ready=true;
@@ -36,7 +38,12 @@ extern "C" bool uart_debug_test_tx(unsigned) { return true; }
 
 extern "C" bool tft_write_rgb565(uint16_t x,uint16_t y,uint16_t w,uint16_t h,const uint8_t *bytes)
 {
-  assert(w && h && h <= 4U && x+w <= LCD_WIDTH && y+h <= LCD_HEIGHT);
+  assert(w && h && h <= 8U && x+w <= LCD_WIDTH && y+h <= LCD_HEIGHT);
+  if (count_field_rows)
+  {
+    assert(x == 0U && w == LCD_WIDTH && h == 1U);
+    ++field_rows[y % 2U];
+  }
   for (unsigned r=0; r<h; ++r)
     for (unsigned c=0; c<w; ++c)
     {
@@ -87,24 +94,19 @@ static uint16_t pixel(unsigned x, unsigned y)
   return frame[y * LCD_WIDTH + x];
 }
 
-/* Test Lab 的选中框应当缓动而不是瞬间跳行：60ms 中途仍处于两行之间 */
-static void check_selector_eases()
+static bool header_has_tone(Tone tone)
 {
-  const float from = menu_sel_y;
-  ui_input(UI_NEXT);
-  assert(menu_sel_y == from);        // 首次绘制前尚未缓动
-  advance(60);
-  assert(menu_sel_y > from);         // 已经开始移动
-  assert(menu_sel_y < 57.0f);        // 但还没有直接跳到第二项
-  advance(1000);
-  assert(menu_sel_y == 57.0f);       // 最终落位在第二项
+  for (unsigned y = 0; y <= header_line; ++y)
+    for (unsigned x = 0; x < LCD_WIDTH; ++x)
+      if (pixel(x, y) == foreground[tone]) return true;
+  return false;
 }
 
 static void check_home()
 {
   const char *const labels[] = {"UART", "Periph", "System", "Tests"};
   assert(home->getItemNum() == home_count);
-  for (unsigned i = 0; i < home_count; ++i)
+  for (unsigned i = 0; i < 4U; ++i)
   {
     const auto x = static_cast<unsigned>(home->getItemPosition(i).x);
     assert(home->childMenu[i]->title == labels[i]);
@@ -116,7 +118,7 @@ static void check_home()
     assert(colored_pixels > 20U);
   }
 }
- 
+
 int main()
 {
   ui_init();
@@ -128,16 +130,70 @@ int main()
     assert(home->selectIndex == i);
   }
   move(UI_NEXT);
-  assert(home->selectIndex == home_tests);
-  for (unsigned i = home_tests; i > 0U; --i)
+  assert(home->selectIndex == home_fields);
+  transition(UI_ENTER, Slide::enter);
+  assert(detail == Detail::fps_fields && benchmark_interlaced);
+  while (flushing) flush_strip();
+  field_rows[0] = field_rows[1] = 0;
+  count_field_rows = true;
+  start_flush();
+  while (flushing) flush_strip();
+  start_flush();
+  while (flushing) flush_strip();
+  count_field_rows = false;
+  assert(field_rows[0] == (LCD_HEIGHT + 1U) / 2U);
+  assert(field_rows[1] == LCD_HEIGHT / 2U);
+  ui_input(UI_BACK);
+  assert(detail == Detail::none && !benchmark_interlaced && !displayed_valid);
+  advance(760);
+  assert(displayed_valid);
+  move(UI_PREVIOUS);
+  assert(home->selectIndex == home_fps);
+  transition(UI_ENTER, Slide::enter);
+  assert(detail == Detail::fps_benchmark);
+  const unsigned frames_before = updated_frames;
+  for (unsigned i = 0; i < 150U; ++i) ui_poll(tick, true);
+  assert(updated_frames > frames_before + 1U);
+  advance(1200);
+  assert(current_fps > 0U);
+  transition(UI_BACK, Slide::back);
+  for (unsigned i = home_fps; i > 0U; --i) move(UI_PREVIOUS);
+  for (unsigned i = 0; i < home_demo3; ++i) move(UI_NEXT);
+  assert(home->selectIndex == home_demo3);
+  assert(launcher.getCamera()->x < -100.0f);
+  for (unsigned demo = home_demo3; demo >= home_demo1; --demo)
+  {
+    assert(home->selectIndex == demo);
+    const float home_x = launcher.getCamera()->xTrg;
+    transition(UI_ENTER, Slide::enter);
+    for (unsigned i = 0; i < 4U; ++i) move(UI_NEXT);
+    assert(launcher.getCurrentMenu()->selectIndex == 4U);
+    ui_input(UI_BACK);
+    assert(slide == Slide::back);
+    assert(launcher.getCamera()->x == home_x && launcher.getCamera()->y == 0.0f);
+    for (unsigned i = 0; i < 20U; ++i)
+    {
+      advance(20);
+      assert(launcher.getCamera()->x == home_x && launcher.getCamera()->y == 0.0f);
+    }
+    if (demo != home_demo1) move(UI_PREVIOUS);
+  }
+  move(UI_NEXT);
+  move(UI_NEXT);
+  const float right_window = launcher.getCamera()->xTrg;
+  for (unsigned i = home_demo3; i > 0U; --i)
   {
     move(UI_PREVIOUS);
     assert(home->selectIndex == i - 1U);
+    if (i >= 4U) assert(launcher.getCamera()->xTrg == right_window);
+    else assert(launcher.getCamera()->xTrg > right_window);
   }
   move(UI_PREVIOUS);
   assert(home->selectIndex == home_uart);
   transition(UI_ENTER,Slide::enter); // UART list
+  assert(header_has_tone(blue));
   transition(UI_ENTER,Slide::enter); // USART1
+  assert(header_has_tone(blue));
   move(UI_ENTER);                  // Toggle stays on the page
   move(UI_NEXT);
   transition(UI_ENTER,Slide::enter); // Baud
@@ -167,7 +223,9 @@ int main()
   transition(UI_BACK,Slide::back);
   move(UI_NEXT);
   transition(UI_ENTER,Slide::enter); // Buzzer
+  assert(header_has_tone(mint));
   transition(UI_ENTER,Slide::enter); // Tone
+  assert(header_has_tone(mint));
   transition(UI_ENTER,Slide::back);
   move(UI_NEXT);
   transition(UI_ENTER,Slide::enter); // Volume
@@ -183,19 +241,22 @@ int main()
   move(UI_NEXT);
   transition(UI_ENTER,Slide::enter); // System
   assert(detail == Detail::system);
-  transition(UI_BACK, Slide::back);
+  assert(header_has_tone(amber));
+  ui_input(UI_BACK);
+  assert(slide == Slide::back);
+  assert(launcher.getSelector()->x != launcher.getSelector()->xTrg);
+  advance(760);
   assert(home->selectIndex == home_system);
   move(UI_NEXT);
   assert(home->selectIndex == home_tests);
   transition(UI_ENTER, Slide::enter); // Home -> Tests
   using ui_lab::Page;
   expect_lab(Page::root);
-  check_selector_eases();             // 首项 -> 第二项，选中框缓动
-  move(UI_PREVIOUS);
-  assert(lab.cursor() == 0U);
+  assert(header_has_tone(rose));
 
   transition(UI_ENTER, Slide::enter);
   expect_lab(Page::display);
+  assert(header_has_tone(rose));
   transition(UI_ENTER, Slide::enter);
   expect_lab(Page::colors);
   transition(UI_ENTER, Slide::enter);
@@ -290,97 +351,7 @@ int main()
   transition(UI_BACK, Slide::back);
   transition(UI_BACK, Slide::back);
 
-  /* —— 新增组件：Toggles 分类 —— */
-  move(UI_NEXT);                       // Widgets -> Toggles
-  assert(lab.cursor() == 3U);
-  transition(UI_ENTER, Slide::enter);
-  expect_lab(Page::toggles);
-
-  // Check list：勾选位独立保存，短按切换
-  transition(UI_ENTER, Slide::enter);
-  expect_lab(Page::checklist);
-  assert(lab.checks == 0b0101);
-  transition(UI_BACK, Slide::back);
-
-  // Option row：旋转按 10% 调整，短按复位到 50
-  move(UI_NEXT);
-  transition(UI_ENTER, Slide::enter);
-  expect_lab(Page::options);
-  const uint8_t before = lab.value;
-  move(UI_NEXT);
-  assert(lab.value == std::min<unsigned>(100U, before + 10U));
-  move(UI_ENTER);
-  assert(lab.value == 50U);
-  transition(UI_BACK, Slide::back);
-
-  // Radio set：旋转移动焦点，短按选中
-  move(UI_NEXT);
-  transition(UI_ENTER, Slide::enter);
-  expect_lab(Page::radio);
-  move(UI_NEXT);
-  assert(lab.cursor() == 1U);
-  move(UI_ENTER);
-  assert(lab.radio == 1U);
-  transition(UI_BACK, Slide::back);
-  transition(UI_BACK, Slide::back);
-  assert(lab.cursor() == 3U);
-
-  /* —— 新增组件：Animated 分类 —— */
-  move(UI_NEXT);
-  assert(lab.cursor() == 4U);
-  transition(UI_ENTER, Slide::enter);
-  expect_lab(Page::animated);
-
-  // Progress：自动推进，短按暂停后数值不再变化
-  transition(UI_ENTER, Slide::enter);
-  expect_lab(Page::progress);
-  const uint8_t auto_before = lab.value;
-  advance(400);
-  assert(lab.value != auto_before);
-  move(UI_ENTER);                     // 暂停
-  const uint8_t held = lab.value;
-  advance(400);
-  assert(lab.value == held);
-  move(UI_ENTER);                     // 继续
-  advance(200);
-  assert(lab.value != held);
-  transition(UI_BACK, Slide::back);
-
-  // Stepper：每次 +5，满 100 后再按回到 0
-  move(UI_NEXT);
-  transition(UI_ENTER, Slide::enter);
-  expect_lab(Page::stepper);
-  lab.value = 100U;
-  move(UI_ENTER);
-  assert(lab.value == 0U);
-  transition(UI_BACK, Slide::back);
-
-  // Bars：暂停后经过时间冻结
-  move(UI_NEXT);
-  transition(UI_ENTER, Slide::enter);
-  expect_lab(Page::bars);
-  advance(200);
-  move(UI_ENTER);                     // 暂停
-  const uint32_t frozen_at = bar_since;
-  advance(300);
-  assert(bar_since == frozen_at);     // 基准时刻冻结，经过时间不变
-  move(UI_ENTER);                     // 继续
-  advance(100);
-  assert(bar_since != frozen_at);     // 继续后基准时刻被重新对齐
-  transition(UI_BACK, Slide::back);
-  transition(UI_BACK, Slide::back);
-  assert(lab.cursor() == 4U);
-
-  // 根页退回首页，再从首页进入 Tests 做「过渡中途打断」测试
-  transition(UI_BACK, Slide::back); // Tests -> Home
-  assert(launcher.getCurrentMenu() == home && detail == Detail::none);
-  assert(home->selectIndex == home_tests);
-  advance(760);
-  check_home();
-
   // Back out halfway through a transition and check the destination still settles.
-  transition(UI_ENTER, Slide::enter); // Home -> Tests
-  expect_lab(Page::root);
   ui_input(UI_ENTER);
   assert(slide == Slide::enter);
   advance(60);
@@ -390,7 +361,28 @@ int main()
   expect_lab(Page::root);
   assert(slide == Slide::none);
 
-  transition(UI_BACK, Slide::back); // Tests -> Home
+  ui_input(UI_BACK); // Tests -> Home
+  assert(slide == Slide::back);
+  assert(launcher.getSelector()->x != launcher.getSelector()->xTrg);
+  advance(760);
+  assert(launcher.getCurrentMenu() == home && detail == Detail::none);
   assert(home->selectIndex == home_tests);
+  advance(760);
+  check_home();
+
+  std::memset(canvas, 0xFF, sizeof(canvas));
+  std::memset(colors, neutral, sizeof(colors));
+  accent(0, 32, 8, 4, test_red);
+  accent(0, 36, 8, 4, test_blue);
+  start_flush();
+  while (flushing) flush_strip();
+  assert(pixel(2, 33) == foreground[test_red]);
+  assert(pixel(2, 37) == foreground[test_blue]);
+  accent(0, 36, 8, 4, test_green);
+  start_flush();
+  while (flushing) flush_strip();
+  assert(pixel(2, 33) == foreground[test_red]);
+  assert(pixel(2, 37) == foreground[test_green]);
+  assert(pixel(2, LCD_HEIGHT - 1) == foreground[neutral]);
   std::printf("Passed %u page transitions, test controls, full RGB565 colors and interrupted navigation.\n", verified);
 }

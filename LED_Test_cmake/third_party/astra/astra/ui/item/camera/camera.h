@@ -19,6 +19,7 @@ namespace astra {
 class Camera : public Item {
 private:
   float xInit, yInit;
+  unsigned tileFirst = 0;
 
 public:
   float x, y;
@@ -50,6 +51,7 @@ public:
 
   void goToListItemRolling(List *_menu);
   void goToTileItem(unsigned char _index);
+  void restoreFixedTilePosition(Menu *_menu);
 
   void reset();
   void resetDirect();

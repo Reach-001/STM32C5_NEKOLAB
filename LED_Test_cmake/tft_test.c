@@ -189,13 +189,13 @@ static bool tft_configure_ui_bus(void)
     return true;
   }
 
-  // 144 MHz / 2.5 / 4 = 14.4 MHz for panel traffic.
-  if (HAL_RCC_PSIK_Enable(HAL_RCC_PSIK_DIV2_5) != HAL_OK)
+  // Experimental: 144 MHz / 1.5 / 2 = 48 MHz for panel traffic.
+  if (HAL_RCC_PSIK_Enable(HAL_RCC_PSIK_DIV1_5) != HAL_OK)
   {
     ui_bus_fallback = true;
     return true;
   }
-  if (HAL_SPI_SetBaudRatePrescaler(mx_spi1_gethandle(), HAL_SPI_BAUD_RATE_PRESCALER_4) != HAL_OK
+  if (HAL_SPI_SetBaudRatePrescaler(mx_spi1_gethandle(), HAL_SPI_BAUD_RATE_PRESCALER_2) != HAL_OK
       || HAL_RCC_SPI1_SetKernelClkSource(HAL_RCC_SPI1_CLK_SRC_PSIK) != HAL_OK)
   {
     ui_bus_fallback = true;
@@ -222,7 +222,7 @@ bool tft_test_ready(void)
 
 bool tft_write_rgb565(uint16_t x, uint16_t y, uint16_t width, uint16_t height, const uint8_t *pixels)
 {
-  if (!tft_test_ready() || pixels == NULL || width == 0U || height == 0U || height > 4U
+  if (!tft_test_ready() || pixels == NULL || width == 0U || height == 0U || height > 8U
       || (uint32_t)x + width > TFT_WIDTH || (uint32_t)y + height > TFT_HEIGHT)
   {
     return false;

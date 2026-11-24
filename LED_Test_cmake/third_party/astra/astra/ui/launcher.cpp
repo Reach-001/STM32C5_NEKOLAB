@@ -130,6 +130,10 @@ bool Launcher::close() {
   currentMenu->forePosInit();
   currentMenu->childPosInit(camera->getPosition());
 
+  if (currentMenu->getType() == "Tile" && getUIConfig().tileFixedLayout) {
+    camera->restoreFixedTilePosition(currentMenu);
+  }
+
   selector->inject(currentMenu);
   //selector->go(currentPage->selectIndex);
 
