@@ -1,0 +1,152 @@
+[
+  {
+    "time": 1795371238.014705,
+    "command": "log_output {/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/openocd.log}",
+    "response": "set log_output to \"/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/openocd.log\""
+  },
+  {
+    "time": 1795371238.690509,
+    "command": "set bench_status [catch {program {/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/minimal_flash_144_verify/firmware.elf} verify} bench_message]; list $bench_status $bench_message",
+    "response": "0 {}"
+  },
+  {
+    "time": 1795371238.76335,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795371242.782443,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795371242.7825909,
+    "command": "reg pc",
+    "response": "pc (/32): 0x08000222"
+  },
+  {
+    "time": 1795371242.783185,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x29000000"
+  },
+  {
+    "time": 1795371242.7832918,
+    "command": "reg msp",
+    "response": "msp (/32): 0x2000ffc8"
+  },
+  {
+    "time": 1795371242.783425,
+    "command": "reg psp",
+    "response": "psp (/32): 0x00000000"
+  },
+  {
+    "time": 1795371242.7835178,
+    "command": "reg lr",
+    "response": "lr (/32): 0x08000285"
+  },
+  {
+    "time": 1795371242.78454,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x0 0x0 0x0 0x2000ffd4 0x2000ffd4 0x0"
+  },
+  {
+    "time": 1795371242.785782,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x1133 0x10120000 0x0 0x0 0x21002510 0x0 0x0 0x1b 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371242.786675,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x24"
+  },
+  {
+    "time": 1795371242.787835,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x4 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371242.788692,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0x2000"
+  },
+  {
+    "time": 1795371242.7903419,
+    "command": "read_memory 0x2000e000 32 24",
+    "response": "0xc5422026 0x4 0x798be0 0x0 0x798be 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x24 0x1b 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371242.79139,
+    "command": "resume",
+    "response": ""
+  },
+  {
+    "time": 1795371242.867136,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795371246.886346,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795371246.886562,
+    "command": "reg pc",
+    "response": "pc (/32): 0x08000248"
+  },
+  {
+    "time": 1795371246.886784,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x09000000"
+  },
+  {
+    "time": 1795371246.886992,
+    "command": "reg msp",
+    "response": "msp (/32): 0x2000ffc8"
+  },
+  {
+    "time": 1795371246.8871622,
+    "command": "reg psp",
+    "response": "psp (/32): 0x00000000"
+  },
+  {
+    "time": 1795371246.887346,
+    "command": "reg lr",
+    "response": "lr (/32): 0x08000285"
+  },
+  {
+    "time": 1795371246.888352,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x0 0x0 0x0 0x2000ffd0 0x2000ffd0 0x0"
+  },
+  {
+    "time": 1795371246.889581,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x1133 0x10120000 0x0 0x0 0x21002510 0x0 0x0 0x1b 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371246.890483,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x24"
+  },
+  {
+    "time": 1795371246.891587,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x4 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371246.8924859,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0x2000"
+  },
+  {
+    "time": 1795371246.89411,
+    "command": "read_memory 0x2000e000 32 24",
+    "response": "0xc5422026 0x4 0x79a31a 0x0 0x79a31 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x24 0x1b 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371246.894953,
+    "command": "resume",
+    "response": ""
+  }
+]

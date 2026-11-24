@@ -1,0 +1,152 @@
+[
+  {
+    "time": 1795370933.672549,
+    "command": "log_output {/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/openocd.log}",
+    "response": "set log_output to \"/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/openocd.log\""
+  },
+  {
+    "time": 1795370934.3517,
+    "command": "set bench_status [catch {program {/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/minimal_flash_hse144/firmware.elf} verify} bench_message]; list $bench_status $bench_message",
+    "response": "0 {}"
+  },
+  {
+    "time": 1795370934.42985,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795370937.449415,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795370937.4495318,
+    "command": "reg pc",
+    "response": "pc (/32): 0x200000ac"
+  },
+  {
+    "time": 1795370937.449645,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x69000000"
+  },
+  {
+    "time": 1795370937.449718,
+    "command": "reg msp",
+    "response": "msp (/32): 0x2000ffc8"
+  },
+  {
+    "time": 1795370937.44979,
+    "command": "reg psp",
+    "response": "psp (/32): 0x00000000"
+  },
+  {
+    "time": 1795370937.4498692,
+    "command": "reg lr",
+    "response": "lr (/32): 0x08000399"
+  },
+  {
+    "time": 1795370937.450798,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x0 0x0 0x0 0x44020c00 0x44020c00 0x0"
+  },
+  {
+    "time": 1795370937.451992,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x30133 0x10030000 0x0 0x0 0x21002510 0x0 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795370937.452728,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x27"
+  },
+  {
+    "time": 1795370937.4538639,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x4 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795370937.4545212,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0x0"
+  },
+  {
+    "time": 1795370937.455738,
+    "command": "read_memory 0x2000e000 32 24",
+    "response": "0xc5422026 0x1 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795370937.45664,
+    "command": "resume",
+    "response": ""
+  },
+  {
+    "time": 1795370937.536549,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795370940.553888,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795370940.554036,
+    "command": "reg pc",
+    "response": "pc (/32): 0x200000b4"
+  },
+  {
+    "time": 1795370940.554228,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x69000000"
+  },
+  {
+    "time": 1795370940.5542872,
+    "command": "reg msp",
+    "response": "msp (/32): 0x2000ffc8"
+  },
+  {
+    "time": 1795370940.554348,
+    "command": "reg psp",
+    "response": "psp (/32): 0x00000000"
+  },
+  {
+    "time": 1795370940.554393,
+    "command": "reg lr",
+    "response": "lr (/32): 0x08000399"
+  },
+  {
+    "time": 1795370940.555263,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x0 0x0 0x0 0x44020c00 0x44020c00 0x0"
+  },
+  {
+    "time": 1795370940.556486,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x30133 0x10030000 0x0 0x0 0x21002510 0x0 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795370940.557326,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x27"
+  },
+  {
+    "time": 1795370940.559849,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x4 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795370940.560587,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0x0"
+  },
+  {
+    "time": 1795370940.5621278,
+    "command": "read_memory 0x2000e000 32 24",
+    "response": "0xc5422026 0x1 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795370940.563122,
+    "command": "resume",
+    "response": ""
+  }
+]

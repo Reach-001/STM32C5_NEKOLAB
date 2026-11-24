@@ -1,0 +1,77 @@
+[
+  {
+    "time": 1795371464.516901,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795371474.0695739,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795371474.0697238,
+    "command": "reg pc",
+    "response": "pc (/32): 0x08007ca0"
+  },
+  {
+    "time": 1795371474.069928,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x09000000"
+  },
+  {
+    "time": 1795371474.0700018,
+    "command": "reg msp",
+    "response": "msp (/32): 0x20000b98"
+  },
+  {
+    "time": 1795371474.070068,
+    "command": "reg psp",
+    "response": "psp (/32): 0x20000bb0"
+  },
+  {
+    "time": 1795371474.070135,
+    "command": "reg lr",
+    "response": "lr (/32): 0x08007c7b"
+  },
+  {
+    "time": 1795371474.071135,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x0 0x0 0x0 0x20000b8c 0x20000b8c 0x0"
+  },
+  {
+    "time": 1795371474.0723572,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x1133 0x120000 0x0 0x0 0x21002510 0x0 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371474.073232,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x127"
+  },
+  {
+    "time": 1795371474.074361,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x5 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371474.075304,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0xffffffff"
+  },
+  {
+    "time": 1795371474.0768158,
+    "command": "read_memory 0x20000b98 32 16",
+    "response": "0x80001cd 0xffffffff 0x0 0x8000611 0xffffffff 0x8000243 0x46bd3758 0xbf00bd80 0x20008240 0x20008258 0x100101 0x20008278 0xb088b580 0x60f8af00 0x607a60b9 0x68f8603b"
+  },
+  {
+    "time": 1795371474.0782201,
+    "command": "read_memory 0x20000bb0 32 16",
+    "response": "0x46bd3758 0xbf00bd80 0x20008240 0x20008258 0x100101 0x20008278 0xb088b580 0x60f8af00 0x607a60b9 0x68f8603b 0xff90f004 0x69fb61f8 0x42934a25 0xfbb268bb 0x8954400 0xf"
+  },
+  {
+    "time": 1795371474.078992,
+    "command": "resume",
+    "response": ""
+  }
+]

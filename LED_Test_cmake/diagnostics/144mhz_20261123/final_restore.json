@@ -1,0 +1,83 @@
+{
+  "boot_uart": "\r\nSTM32C542CCU6 board test | USART2 115200 8N1\r\nFlash JEDEC C8 60 18: FAIL (expected C8 40 18)\r\nCommands: h help, f flash ID, b buzzer, r next RGB,\r\n          a ADC sample, p PWM on/off, t TFT pattern\r\nRGB: red\r\n",
+  "help_uart": "Commands: h help, f flash ID, b buzzer, r next RGB,\r\n          a ADC sample, p PWM on/off, t TFT pattern\r\n",
+  "snapshot": {
+    "registers": {
+      "pc": 134246382,
+      "xpsr": 1761610752,
+      "msp": 536873680,
+      "psp": 536873904,
+      "lr": 134248877
+    },
+    "fault": [
+      0,
+      0,
+      0,
+      1073759232,
+      1073759232,
+      0
+    ],
+    "rcc": [
+      20787,
+      1179648,
+      0,
+      0,
+      553657616,
+      0,
+      0,
+      27,
+      0,
+      0,
+      0,
+      0
+    ],
+    "flash_acr": 275,
+    "icache": [
+      5,
+      2,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "gpio_c_odr": 0,
+    "msp_words": [
+      0,
+      1073759232,
+      134247788,
+      536873696,
+      1795,
+      0,
+      32,
+      536872296,
+      0,
+      1073759232,
+      536873736,
+      134249307,
+      0,
+      536873736,
+      0,
+      1
+    ],
+    "psp_words": [
+      1186805592,
+      3204496768,
+      536904256,
+      536904280,
+      1048833,
+      536904312,
+      2961749376,
+      1626910464,
+      1618632889,
+      1761108027,
+      4287688708,
+      1778082296,
+      1116949029,
+      4222773435,
+      144000000,
+      15
+    ]
+  }
+}

@@ -1,0 +1,162 @@
+[
+  {
+    "time": 1795371213.919589,
+    "command": "log_output {/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/openocd.log}",
+    "response": "set log_output to \"/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/openocd.log\""
+  },
+  {
+    "time": 1795371215.097226,
+    "command": "set bench_status [catch {program {/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/app_sram_144_all_rodata/firmware.elf} verify} bench_message]; list $bench_status $bench_message",
+    "response": "0 {}"
+  },
+  {
+    "time": 1795371215.176971,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795371220.199003,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795371220.199213,
+    "command": "reg pc",
+    "response": "pc (/32): 0x20002d6c"
+  },
+  {
+    "time": 1795371220.199394,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x09000003"
+  },
+  {
+    "time": 1795371220.199496,
+    "command": "reg msp",
+    "response": "msp (/32): 0x2000922c"
+  },
+  {
+    "time": 1795371220.199588,
+    "command": "reg psp",
+    "response": "psp (/32): 0x20009358"
+  },
+  {
+    "time": 1795371220.199681,
+    "command": "reg lr",
+    "response": "lr (/32): 0xffffffb8"
+  },
+  {
+    "time": 1795371220.200657,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x8200 0x40000000 0x0 0x2038 0x2038 0x0"
+  },
+  {
+    "time": 1795371220.201986,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x1133 0x10120000 0x0 0x0 0x21002510 0x0 0x0 0x1b 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371220.2028642,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x124"
+  },
+  {
+    "time": 1795371220.2040179,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x4 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371220.2049081,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0xffffffff"
+  },
+  {
+    "time": 1795371220.206403,
+    "command": "read_memory 0x2000922c 32 16",
+    "response": "0x2000 0x42020400 0x4202040c 0x100 0x0 0xffffffff 0x20004a21 0x20004a20 0x9000200 0x2000 0x0 0x80 0x42020400 0x100 0x4202040c 0x1000000"
+  },
+  {
+    "time": 1795371220.207674,
+    "command": "read_memory 0x20009358 32 16",
+    "response": "0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371220.208551,
+    "command": "resume",
+    "response": ""
+  },
+  {
+    "time": 1795371220.28804,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795371225.305665,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795371225.305824,
+    "command": "reg pc",
+    "response": "pc (/32): 0x20002d6c"
+  },
+  {
+    "time": 1795371225.305949,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x09000003"
+  },
+  {
+    "time": 1795371225.306058,
+    "command": "reg msp",
+    "response": "msp (/32): 0x200092a4"
+  },
+  {
+    "time": 1795371225.306135,
+    "command": "reg psp",
+    "response": "psp (/32): 0x20009358"
+  },
+  {
+    "time": 1795371225.3062038,
+    "command": "reg lr",
+    "response": "lr (/32): 0xffffffb8"
+  },
+  {
+    "time": 1795371225.307227,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x100 0x40000000 0x0 0x200092a4 0x200092a4 0x0"
+  },
+  {
+    "time": 1795371225.3085618,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x1133 0x10120000 0x0 0x0 0x21002510 0x0 0x0 0x1b 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371225.30965,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x124"
+  },
+  {
+    "time": 1795371225.3108008,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x4 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371225.313758,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0xffffffff"
+  },
+  {
+    "time": 1795371225.315388,
+    "command": "read_memory 0x200092a4 32 16",
+    "response": "0x0 0x80300 0x0 0x0 0x44020cd8 0xffffffff 0x200051a1 0x80300 0x8000000 0x200092d0 0x20005651 0x40005000 0x80300 0x200092e0 0x2000292d 0x2"
+  },
+  {
+    "time": 1795371225.3179882,
+    "command": "read_memory 0x20009358 32 16",
+    "response": "0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371225.318954,
+    "command": "resume",
+    "response": ""
+  }
+]

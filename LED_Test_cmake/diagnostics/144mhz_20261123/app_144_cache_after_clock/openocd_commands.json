@@ -1,0 +1,162 @@
+[
+  {
+    "time": 1795372056.659127,
+    "command": "log_output {/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/openocd.log}",
+    "response": "set log_output to \"/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/openocd.log\""
+  },
+  {
+    "time": 1795372057.741108,
+    "command": "set bench_status [catch {program {/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/app_144_cache_after_clock/firmware.elf} verify} bench_message]; list $bench_status $bench_message",
+    "response": "0 {}"
+  },
+  {
+    "time": 1795372057.822104,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795372060.8420138,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795372060.8421278,
+    "command": "reg pc",
+    "response": "pc (/32): 0x08003008"
+  },
+  {
+    "time": 1795372060.842556,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x09000003"
+  },
+  {
+    "time": 1795372060.84264,
+    "command": "reg msp",
+    "response": "msp (/32): 0x20000b04"
+  },
+  {
+    "time": 1795372060.84272,
+    "command": "reg psp",
+    "response": "psp (/32): 0x20000bb0"
+  },
+  {
+    "time": 1795372060.842828,
+    "command": "reg lr",
+    "response": "lr (/32): 0xffffffb8"
+  },
+  {
+    "time": 1795372060.84386,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x1000000 0x40000000 0x0 0x20000b04 0x20000b04 0x0"
+  },
+  {
+    "time": 1795372060.845074,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x1133 0x10120000 0x0 0x0 0x21002510 0x0 0x0 0x1b 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795372060.845966,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x124"
+  },
+  {
+    "time": 1795372060.846926,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x5 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795372060.847629,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0xffffffff"
+  },
+  {
+    "time": 1795372060.848928,
+    "command": "read_memory 0x20000b04 32 16",
+    "response": "0x20000b2c 0xeaeaeaea 0x40013000 0x2000000 0xeaeaeaea 0xffffffff 0x80023fb 0x80065c4 0x9000200 0xf 0x20000b30 0xeaeaeaea 0xeaeaeaea 0x0 0x40030400 0x20000b48"
+  },
+  {
+    "time": 1795372060.850303,
+    "command": "read_memory 0x20000bb0 32 16",
+    "response": "0x46bd3758 0xbf00bd80 0x20008240 0x20008258 0x100101 0x20008278 0xb088b580 0x60f8af00 0x607a60b9 0x68f8603b 0xff90f004 0x69fb61f8 0x42934a25 0xfbb268bb 0x8954400 0xf"
+  },
+  {
+    "time": 1795372060.8511639,
+    "command": "resume",
+    "response": ""
+  },
+  {
+    "time": 1795372060.929656,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795372063.948999,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795372063.949091,
+    "command": "reg pc",
+    "response": "pc (/32): 0x08003008"
+  },
+  {
+    "time": 1795372063.949172,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x29000003"
+  },
+  {
+    "time": 1795372063.949232,
+    "command": "reg msp",
+    "response": "msp (/32): 0x20000b0c"
+  },
+  {
+    "time": 1795372063.949302,
+    "command": "reg psp",
+    "response": "psp (/32): 0x20000bb0"
+  },
+  {
+    "time": 1795372063.949357,
+    "command": "reg lr",
+    "response": "lr (/32): 0xffffffb8"
+  },
+  {
+    "time": 1795372063.950171,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x8200 0x40000000 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795372063.951296,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x1133 0x10120000 0x0 0x0 0x21002510 0x0 0x0 0x1b 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795372063.9521978,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x124"
+  },
+  {
+    "time": 1795372063.9532979,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x5 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795372063.95418,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0xffffffff"
+  },
+  {
+    "time": 1795372063.9553978,
+    "command": "read_memory 0x20000b0c 32 16",
+    "response": "0x20000a46 0xeaeaeaea 0x40013000 0x2000000 0xeaeaeaea 0xffffffff 0x80023fb 0x8002400 0x29000000 0xeaeaeaea 0xeaeaeaea 0x0 0x40030400 0x20000b48 0x20000b48 0x0"
+  },
+  {
+    "time": 1795372063.957074,
+    "command": "read_memory 0x20000bb0 32 16",
+    "response": "0x46bd3758 0xbf00bd80 0x20008240 0x20008258 0x100101 0x20008278 0xb088b580 0x60f8af00 0x607a60b9 0x68f8603b 0xff90f004 0x69fb61f8 0x42934a25 0xfbb268bb 0x8954400 0xf"
+  },
+  {
+    "time": 1795372063.95789,
+    "command": "resume",
+    "response": ""
+  }
+]

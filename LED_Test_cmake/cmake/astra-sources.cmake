@@ -1,0 +1,21 @@
+set(ASTRA_SOURCES
+  third_party/astra/hal/hal.cpp
+  third_party/astra/astra/ui/launcher.cpp
+  third_party/astra/astra/ui/item/menu/menu.cpp
+  third_party/astra/astra/ui/item/selector/selector.cpp
+  third_party/astra/astra/ui/item/camera/camera.cpp
+  third_party/astra/astra/ui/item/widget/widget.cpp
+  third_party/astra/u8g2/u8g2_setup.c
+  third_party/astra/u8g2/u8g2_ll_hvline.c
+  third_party/astra/u8g2/u8g2_hvline.c
+  third_party/astra/u8g2/u8g2_intersection.c
+  third_party/astra/u8g2/u8g2_box.c
+  third_party/astra/u8g2/u8g2_line.c
+  third_party/astra/u8g2/u8g2_font.c
+  third_party/astra/u8g2/u8g2_font_myfont.c
+  third_party/astra/u8g2/u8g2_buffer.c
+  third_party/astra/u8g2/u8g2_bitmap.c
+  third_party/astra/u8g2/u8g2_circle.c
+  third_party/astra/u8g2/u8x8_8x8.c
+  third_party/astra/u8g2/u8x8_string.c
+)

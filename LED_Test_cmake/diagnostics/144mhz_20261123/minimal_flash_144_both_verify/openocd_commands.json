@@ -1,0 +1,152 @@
+[
+  {
+    "time": 1795371264.726301,
+    "command": "log_output {/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/openocd.log}",
+    "response": "set log_output to \"/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/openocd.log\""
+  },
+  {
+    "time": 1795371265.410984,
+    "command": "set bench_status [catch {program {/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/diagnostics/144mhz_20261123/minimal_flash_144_both_verify/firmware.elf} verify} bench_message]; list $bench_status $bench_message",
+    "response": "0 {}"
+  },
+  {
+    "time": 1795371265.497068,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795371269.5120618,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795371269.51228,
+    "command": "reg pc",
+    "response": "pc (/32): 0x0800024e"
+  },
+  {
+    "time": 1795371269.512735,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x09000000"
+  },
+  {
+    "time": 1795371269.512908,
+    "command": "reg msp",
+    "response": "msp (/32): 0x2000ffc8"
+  },
+  {
+    "time": 1795371269.513073,
+    "command": "reg psp",
+    "response": "psp (/32): 0x00000000"
+  },
+  {
+    "time": 1795371269.513323,
+    "command": "reg lr",
+    "response": "lr (/32): 0x08000285"
+  },
+  {
+    "time": 1795371269.51432,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x0 0x0 0x0 0x2000ffd0 0x2000ffd0 0x0"
+  },
+  {
+    "time": 1795371269.515573,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x1133 0x10120000 0x0 0x0 0x21002510 0x0 0x0 0x1b 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371269.516447,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x124"
+  },
+  {
+    "time": 1795371269.517607,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x5 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371269.5184839,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0x2000"
+  },
+  {
+    "time": 1795371269.520185,
+    "command": "read_memory 0x2000e000 32 24",
+    "response": "0xc5422026 0x4 0x13b8d 0x0 0xb3812 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x124 0x1b 0xb380d 0xb38120 0x13b80 0x0 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371269.5210261,
+    "command": "resume",
+    "response": ""
+  },
+  {
+    "time": 1795371269.59973,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795371273.619224,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795371273.619348,
+    "command": "reg pc",
+    "response": "pc (/32): 0x0800026e"
+  },
+  {
+    "time": 1795371273.61946,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x09000000"
+  },
+  {
+    "time": 1795371273.619524,
+    "command": "reg msp",
+    "response": "msp (/32): 0x2000ffc8"
+  },
+  {
+    "time": 1795371273.619626,
+    "command": "reg psp",
+    "response": "psp (/32): 0x00000000"
+  },
+  {
+    "time": 1795371273.6198242,
+    "command": "reg lr",
+    "response": "lr (/32): 0x08000285"
+  },
+  {
+    "time": 1795371273.620943,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x0 0x0 0x0 0x2000ffd0 0x2000ffd0 0x0"
+  },
+  {
+    "time": 1795371273.6222038,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x1133 0x10120000 0x0 0x0 0x21002510 0x0 0x0 0x1b 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371273.62307,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x124"
+  },
+  {
+    "time": 1795371273.6243808,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x5 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371273.625302,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0x2000"
+  },
+  {
+    "time": 1795371273.626987,
+    "command": "read_memory 0x2000e000 32 24",
+    "response": "0xc5422026 0x4 0x2baa 0x0 0xb3ab2 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x124 0x1b 0xb3ab2 0xb3ab20 0x2ba0 0x0 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795371273.6278532,
+    "command": "resume",
+    "response": ""
+  }
+]

@@ -1,0 +1,275 @@
+[
+  {
+    "case": "app_100_cache_after_clock",
+    "runs": 20,
+    "seconds_per_run": 0.3,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "app_100_corrected",
+    "runs": 20,
+    "seconds_per_run": 1,
+    "status": "6 次未达到目标时钟",
+    "fault_samples": 0
+  },
+  {
+    "case": "app_100_final",
+    "runs": 20,
+    "seconds_per_run": 1,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "app_100_no_cache_startup",
+    "runs": 20,
+    "seconds_per_run": 0.3,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "app_100_startup_trace",
+    "runs": 15,
+    "seconds_per_run": 0.5,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "app_144_cache_after_clock",
+    "runs": 2,
+    "seconds_per_run": 3,
+    "status": "故障",
+    "fault_samples": 2
+  },
+  {
+    "case": "app_144_corrected",
+    "runs": 3,
+    "seconds_per_run": 2.0,
+    "status": "故障",
+    "fault_samples": 3
+  },
+  {
+    "case": "app_144_extended_ready_wait",
+    "runs": 1,
+    "seconds_per_run": 2,
+    "status": "故障",
+    "fault_samples": 1
+  },
+  {
+    "case": "app_144_hse",
+    "runs": 2,
+    "seconds_per_run": 2,
+    "status": "缺少 HSE 使能，作废，已重测",
+    "fault_samples": 0
+  },
+  {
+    "case": "app_144_hse_enabled",
+    "runs": 2,
+    "seconds_per_run": 3,
+    "status": "故障",
+    "fault_samples": 2
+  },
+  {
+    "case": "app_144_hsi",
+    "runs": 2,
+    "seconds_per_run": 2,
+    "status": "故障",
+    "fault_samples": 2
+  },
+  {
+    "case": "app_144_masked_switch",
+    "runs": 2,
+    "seconds_per_run": 2,
+    "status": "故障",
+    "fault_samples": 2
+  },
+  {
+    "case": "app_144_no_cache",
+    "runs": 3,
+    "seconds_per_run": 3,
+    "status": "故障",
+    "fault_samples": 3
+  },
+  {
+    "case": "app_144_no_cache_no_prefetch",
+    "runs": 3,
+    "seconds_per_run": 3,
+    "status": "故障",
+    "fault_samples": 3
+  },
+  {
+    "case": "app_144_no_prefetch",
+    "runs": 3,
+    "seconds_per_run": 3,
+    "status": "故障",
+    "fault_samples": 3
+  },
+  {
+    "case": "app_144_ws10",
+    "runs": 3,
+    "seconds_per_run": 3,
+    "status": "故障",
+    "fault_samples": 3
+  },
+  {
+    "case": "app_sram_100",
+    "runs": 2,
+    "seconds_per_run": 5,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "app_sram_144",
+    "runs": 3,
+    "seconds_per_run": 5.0,
+    "status": "故障",
+    "fault_samples": 3
+  },
+  {
+    "case": "app_sram_144_all_rodata",
+    "runs": 2,
+    "seconds_per_run": 5,
+    "status": "故障",
+    "fault_samples": 2
+  },
+  {
+    "case": "app_sram_144_no_cache",
+    "runs": 2,
+    "seconds_per_run": 5,
+    "status": "故障",
+    "fault_samples": 2
+  },
+  {
+    "case": "app_sram_144_no_cache_no_prefetch",
+    "runs": 2,
+    "seconds_per_run": 5,
+    "status": "故障",
+    "fault_samples": 2
+  },
+  {
+    "case": "minimal_100_psi_ready_time",
+    "runs": 15,
+    "seconds_per_run": 0.1,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_100",
+    "runs": 2,
+    "seconds_per_run": 3,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_100_both_verify",
+    "runs": 2,
+    "seconds_per_run": 4,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_144",
+    "runs": 3,
+    "seconds_per_run": 3,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_144_both_verify",
+    "runs": 2,
+    "seconds_per_run": 4,
+    "status": "计数不一致",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_144_cache",
+    "runs": 2,
+    "seconds_per_run": 3,
+    "status": "计数不一致",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_144_cache_only_verify",
+    "runs": 2,
+    "seconds_per_run": 4,
+    "status": "计数不一致",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_144_div2",
+    "runs": 2,
+    "seconds_per_run": 10,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_144_prefetch_only_verify",
+    "runs": 2,
+    "seconds_per_run": 4,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_144_systick",
+    "runs": 2,
+    "seconds_per_run": 4,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_144_verify",
+    "runs": 2,
+    "seconds_per_run": 4,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_144_ws10",
+    "runs": 2,
+    "seconds_per_run": 3,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_hse144",
+    "runs": 2,
+    "seconds_per_run": 3,
+    "status": "未进入测试阶段，作废",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_hse144_corrected",
+    "runs": 2,
+    "seconds_per_run": 4,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_hsi144",
+    "runs": 2,
+    "seconds_per_run": 3,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_flash_switch_144",
+    "runs": 2,
+    "seconds_per_run": 4,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_sram_144",
+    "runs": 2,
+    "seconds_per_run": 30,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  },
+  {
+    "case": "minimal_sram_144_systick",
+    "runs": 2,
+    "seconds_per_run": 4,
+    "status": "短时未检出故障",
+    "fault_samples": 0
+  }
+]

@@ -1,0 +1,82 @@
+[
+  {
+    "time": 1795372065.082753,
+    "command": "set st [catch {program {/Users/reach/Project/Clion_Project/STM32C5_Project/LED_Test_cmake/build/debug_GCC_STM32C542CCU6/LED_Test.elf} verify} msg]; list $st $msg",
+    "response": "0 {}"
+  },
+  {
+    "time": 1795372065.161482,
+    "command": "reset run",
+    "response": ""
+  },
+  {
+    "time": 1795372066.899043,
+    "command": "halt",
+    "response": ""
+  },
+  {
+    "time": 1795372066.899245,
+    "command": "reg pc",
+    "response": "pc (/32): 0x08006fee"
+  },
+  {
+    "time": 1795372066.89945,
+    "command": "reg xpsr",
+    "response": "xpsr (/32): 0x69000c00"
+  },
+  {
+    "time": 1795372066.899602,
+    "command": "reg msp",
+    "response": "msp (/32): 0x20000ad0"
+  },
+  {
+    "time": 1795372066.899743,
+    "command": "reg psp",
+    "response": "psp (/32): 0x20000bb0"
+  },
+  {
+    "time": 1795372066.89988,
+    "command": "reg lr",
+    "response": "lr (/32): 0x080079ad"
+  },
+  {
+    "time": 1795372066.9009888,
+    "command": "read_memory 0xe000ed28 32 6",
+    "response": "0x0 0x0 0x0 0x40004400 0x40004400 0x0"
+  },
+  {
+    "time": 1795372066.9022248,
+    "command": "read_memory 0x44020c00 32 12",
+    "response": "0x5133 0x120000 0x0 0x0 0x21002510 0x0 0x0 0x1b 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795372066.903069,
+    "command": "read_memory 0x40022000 32 1",
+    "response": "0x113"
+  },
+  {
+    "time": 1795372066.9042401,
+    "command": "read_memory 0x40030400 32 8",
+    "response": "0x5 0x2 0x0 0x0 0x0 0x0 0x0 0x0"
+  },
+  {
+    "time": 1795372066.90508,
+    "command": "read_memory 0x42020814 32 1",
+    "response": "0x0"
+  },
+  {
+    "time": 1795372066.908237,
+    "command": "read_memory 0x20000ad0 32 16",
+    "response": "0x0 0x40004400 0x800756c 0x20000ae0 0x703 0x0 0x20 0x20000568 0x0 0x40004400 0x20000b08 0x8007b5b 0x0 0x20000b08 0x0 0x1"
+  },
+  {
+    "time": 1795372066.9096918,
+    "command": "read_memory 0x20000bb0 32 16",
+    "response": "0x46bd3758 0xbf00bd80 0x20008240 0x20008258 0x100101 0x20008278 0xb088b580 0x60f8af00 0x607a60b9 0x68f8603b 0xff90f004 0x69fb61f8 0x42934a25 0xfbb268bb 0x8954400 0xf"
+  },
+  {
+    "time": 1795372066.910696,
+    "command": "resume",
+    "response": ""
+  }
+]

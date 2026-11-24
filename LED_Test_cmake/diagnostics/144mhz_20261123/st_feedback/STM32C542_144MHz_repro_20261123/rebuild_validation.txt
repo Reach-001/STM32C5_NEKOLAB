@@ -1,0 +1,5 @@
+minimal_flash_100_both_verify matches recorded firmware binary: True
+minimal_flash_144_both_verify matches recorded firmware binary: True
+minimal_flash_144_cache_only_verify matches recorded firmware binary: True
+minimal_flash_144_verify matches recorded firmware binary: True
+minimal_sram_144_systick matches recorded firmware binary: True
