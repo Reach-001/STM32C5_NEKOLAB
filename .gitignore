@@ -7,8 +7,11 @@ Thumbs.db
 *.swp
 
 # —— 构建产物 ——
-build/
-**/build/
+# 用 build/* 而不是 build/：整个目录被排除后，内部的例外规则无法生效
+build/*
+**/build/*
+# 例外：片内 Flash 备份不属于构建产物，需要纳入版本管理
+!**/board-backups/
 *.elf
 *.hex
 *.map
@@ -18,8 +21,6 @@ build/
 *.d
 *.lst
 
-# 移植前的片内 Flash 备份（恢复用），单独放行
-!LED_Test_cmake/build/board-backups/pre-astra-ui.bin
 
 # —— 诊断记录里的可重建中间物（保留 result.json、源码快照、日志与工单） ——
 **/diagnostics/**/firmware.elf
