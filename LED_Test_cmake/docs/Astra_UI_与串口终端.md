@@ -47,7 +47,7 @@ USART2 使用 115200、8N1，发送命令时以 CR、LF 或 CRLF 结尾。终端
 | `beep`、`beep tone low`、`beep volume 35` | 播放、设置音调预设或相对音量 |
 | `rgb`、`rgb brightness 35` | 切换板载 RGB 颜色或设置亮度 |
 | `ui prev`、`ui next`、`ui enter`、`ui back` | 从终端远程导航屏幕 |
-| `tft pattern`、`tft probe`、`tft pins` | 彩条、整块显存和引脚诊断 |
+| `tft pattern` | 彩条与纯色自检 |
 | `flash` | 显示外部 Flash 状态（新芯片到货前为待测试） |
 
 串口中断将输入字节放入固定容量队列，主循环处理命令和输出。菜单和终端通过同一个设备操作接口更新状态和日志。外部 SPI Flash 因型号购买错误暂未测试，运行日志暂保存在 SRAM。
@@ -67,7 +67,7 @@ USART2 使用 115200、8N1，发送命令时以 CR、LF 或 CRLF 结尾。终端
 - **全链路消除阻塞热点**：
   - **SPI1 TX DMA + 双缓冲乒乓刷屏**（[tft_test.c](../tft_test.c)、[ui.c](../app/ui.c)）：使用 `LPDMA1_CH0` 异步搬运 8 行 RGB565 条带、`SPI1_IRQHandler`（`EOT`）通知传输完成；DMA 后台搬运条带 N 时 CPU 并行渲染条带 N+1。
   - **非阻塞 RGB / ADC / Flash**：WS2812/XL-1615 使用 DWT 计数满足 250 µs 帧间锁存，移除 `HAL_Delay(1)`；ADC1 采用 `StartConv` + `EOC` 非阻塞轮询；Bank 2 Flash 采用 RWW 非阻塞状态机。
-- **事件队列与显示归属仲裁**：按键、编码器与串口 `ui` 命令统一通过 16 槽环形事件队列 `ui_post_event()` 投递；显示总线由 `disp_owner_t` 状态机在 UI / Pattern / Probe / Measure 间显式仲裁。
+- **事件队列与显示归属仲裁**：按键、编码器与串口 `ui` 命令统一通过 16 槽环形事件队列 `ui_post_event()` 投递；显示总线由 `disp_owner_t` 状态机在 UI 与彩条自检（Pattern）间显式仲裁。
 - **零堆动态内存（Astra Lite 静态对象池）**：[astra_ui_item.c](../third_party/astra_lite/astra_ui_item.c) 使用编译期定长对象池彻底移除菜单树 `malloc()`，链接脚本将 `HEAP_SIZE` 收敛至 `0x400`。
 - **硬件看门狗与 `__WFI()` 智能空闲休眠**：启用约 3 s 超时的 `IWDG`（通过 `DBGMCU` 在 SWD 调试暂停时自动冻结），所有任务无即时 CPU 工作时进入 `__WFI()`，由 SysTick、USART2、EXTI 或 SPI1/LPDMA1 中断零延迟唤醒。
 

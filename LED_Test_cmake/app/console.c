@@ -126,7 +126,7 @@ static void print_events(EmbeddedCli *cli)
 }
 
 enum { CMD_STATUS, CMD_ADC, CMD_PWM, CMD_LOG, CMD_BEEP, CMD_RGB, CMD_TFT, CMD_FLASH,
-       CMD_PATTERN, CMD_PROBE, CMD_MEASURE, CMD_PWM_TOGGLE, CMD_UI, CMD_UART, CMD_TOP };
+       CMD_PATTERN, CMD_PWM_TOGGLE, CMD_UI, CMD_UART, CMD_TOP };
 
 static void print_top(EmbeddedCli *cli, bool reset)
 {
@@ -394,13 +394,9 @@ static void command(EmbeddedCli *cli, char *args, void *context)
       break;
     case CMD_FLASH: embeddedCliPrint(cli, "External Flash pending replacement"); return;
     case CMD_PATTERN: execute(cli, DEVICE_TFT_PATTERN); return;
-    case CMD_PROBE: execute(cli, DEVICE_TFT_PROBE); return;
-    case CMD_MEASURE: execute(cli, DEVICE_TFT_MEASURE); return;
     case CMD_PWM_TOGGLE: execute(cli, DEVICE_PWM_TOGGLE); return;
     case CMD_TFT:
       if (arg != NULL && strcmp(arg, "pattern") == 0) { execute(cli, DEVICE_TFT_PATTERN); return; }
-      if (arg != NULL && strcmp(arg, "probe") == 0) { execute(cli, DEVICE_TFT_PROBE); return; }
-      if (arg != NULL && strcmp(arg, "pins") == 0) { execute(cli, DEVICE_TFT_MEASURE); return; }
       break;
     default: break;
   }
@@ -415,7 +411,7 @@ static const CliCommandBinding bindings[] = {
   COMMAND("log", "log tail - show recent events", CMD_LOG),
   COMMAND("beep", "beep | beep tone low|mid|high | beep volume 0..100", CMD_BEEP),
   COMMAND("rgb", "rgb | rgb brightness 0..100", CMD_RGB),
-  COMMAND("tft", "tft pattern|probe|pins - screen diagnostics", CMD_TFT),
+  COMMAND("tft", "tft pattern - show TFT color pattern", CMD_TFT),
   COMMAND("flash", "Show external Flash availability", CMD_FLASH),
   COMMAND("ui", "ui prev|next|enter|back - navigate the screen", CMD_UI),
   COMMAND("uart", "uart [1|2|4|5] [on|off|test|baud <rate>|frame <8N1|8E1|8O1|8N2>]", CMD_UART),
@@ -425,8 +421,6 @@ static const CliCommandBinding bindings[] = {
   COMMAND("r", "Alias for rgb", CMD_RGB),
   COMMAND("p", "Toggle PWM", CMD_PWM_TOGGLE),
   COMMAND("t", "Alias for tft pattern", CMD_PATTERN),
-  COMMAND("g", "Alias for tft probe", CMD_PROBE),
-  COMMAND("m", "Alias for tft pins", CMD_MEASURE),
   COMMAND("f", "Alias for flash", CMD_FLASH),
 };
 #undef COMMAND

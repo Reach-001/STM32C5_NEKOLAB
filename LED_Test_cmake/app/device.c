@@ -3,8 +3,6 @@
 #include "settings.h"
 #include "stm32c5xx_ll_adc.h"
 #include "stm32c5xx_ll_tim.h"
-#include "tft_measure.h"
-#include "tft_probe.h"
 #include "tft_test.h"
 #include "uart_debug.h"
 
@@ -535,7 +533,7 @@ const char *device_action_name(device_action_t action)
 {
   static const char *const names[] = {
     "BOOT", "ADC", "PWM ON", "PWM OFF", "PWM", "BEEP", "RGB", "FLASH",
-    "TFT PATTERN", "TFT PROBE", "TFT PINS", "UART ERROR", "PWM DUTY", "UART CONFIG", "UART TEST",
+    "TFT PATTERN", "UART ERROR", "PWM DUTY", "UART CONFIG", "UART TEST",
     "BUZZER TONE", "BUZZER VOL", "RGB LEVEL", "PWM FREQ", "BOOT SFX"
   };
   return (unsigned)action < sizeof(names)/sizeof(names[0]) ? names[action] : "UNKNOWN";
@@ -719,23 +717,7 @@ bool device_execute(device_action_t action)
       }
       break;
     case DEVICE_TFT_PATTERN:
-      ok = !tft_probe_busy() && !tft_measure_busy() && tft_test_request();
-      break;
-    case DEVICE_TFT_PROBE:
-      ok = !tft_measure_busy() && !tft_probe_busy() && tft_test_idle()
-           && tft_use_default_bus() && tft_probe_start();
-      break;
-    case DEVICE_TFT_MEASURE:
-      if (tft_measure_busy())
-      {
-        tft_measure_stop();
-        ok = true;
-      }
-      else
-      {
-        ok = !tft_probe_busy() && tft_test_idle() && tft_use_default_bus() && tft_measure_start();
-      }
-      value = tft_measure_busy();
+      ok = tft_test_request();
       break;
     default:
       break;

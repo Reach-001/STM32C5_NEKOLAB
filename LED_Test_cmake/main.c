@@ -11,8 +11,6 @@
 #include "stm32c5xx_ll_dbgmcu.h"
 #include "stm32c5xx_ll_exti.h"
 #include "stm32c5xx_ll_iwdg.h"
-#include "tft_measure.h"
-#include "tft_probe.h"
 #include "tft_test.h"
 #include "uart_debug.h"
 #include "ui.h"
@@ -31,8 +29,6 @@ typedef enum
 {
   DISP_OWNER_UI = 0,
   DISP_OWNER_PATTERN,
-  DISP_OWNER_PROBE,
-  DISP_OWNER_MEASURE,
 } disp_owner_t;
 
 typedef struct
@@ -219,22 +215,8 @@ static void task_display(uint32_t now)
     pattern_hold_at = now;
   }
 
-  message = tft_probe_poll();
-  if (message != NULL) console_report(message);
-
-  message = tft_measure_poll();
-  if (message != NULL) console_report(message);
-
   /* Explicit display bus ownership arbiter */
-  if (tft_probe_busy())
-  {
-    disp_owner = DISP_OWNER_PROBE;
-  }
-  else if (tft_measure_busy())
-  {
-    disp_owner = DISP_OWNER_MEASURE;
-  }
-  else if (disp_owner == DISP_OWNER_PATTERN)
+  if (disp_owner == DISP_OWNER_PATTERN)
   {
     if (now - pattern_hold_at >= PATTERN_HOLD_MS)
       disp_owner = DISP_OWNER_UI;
@@ -244,11 +226,7 @@ static void task_display(uint32_t now)
     disp_owner = DISP_OWNER_UI;
   }
 
-  if (disp_owner != DISP_OWNER_PROBE && disp_owner != DISP_OWNER_MEASURE)
-  {
-    tft_test_prepare();
-  }
-
+  tft_test_prepare();
   ui_poll(now, disp_owner == DISP_OWNER_UI && tft_test_ready());
 }
 
@@ -257,9 +235,7 @@ static bool system_can_sleep(void)
   return encoder_pending == 0
          && !console_busy()
          && !ui_is_busy()
-         && !tft_test_needs_cpu()
-         && disp_owner != DISP_OWNER_PROBE
-         && disp_owner != DISP_OWNER_MEASURE;
+         && !tft_test_needs_cpu();
 }
 
 int main(void)

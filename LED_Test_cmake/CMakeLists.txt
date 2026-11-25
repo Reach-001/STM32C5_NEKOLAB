@@ -19,10 +19,6 @@ include(cmake/components.cmake)
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   tft_test.c
   tft_test.h
-  tft_probe.c
-  tft_probe.h
-  tft_measure.c
-  tft_measure.h
 )
 
 include(cmake/astra-sources.cmake)
