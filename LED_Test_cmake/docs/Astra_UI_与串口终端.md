@@ -1,67 +1,60 @@
-# STM32C542 Astra UI 与串口终端
+# STM32C542 Astra UI Lite 与串口终端
 
-上电进入板载首页。UART 进入串口调试，Periph 进入 ADC、PWM、蜂鸣器和 RGB，System 查看主频、运行时间、终端错误和外部 Flash 状态，Tests 进入测试区。Tests 后面有三个 Demo 入口，每个入口有五个演示项，供检查首页横向滚动和列表滚动。使用旋钮移动选中项，短按进入或确认，长按返回。正面右下角的 USER 键也可以返回，子页底栏右侧标出 `USER: Back`。
+板载 UI 已从完整版 C++ Astra UI 切换为纯 C 轻量版本 [oled-ui-astra-lite](https://github.com/AstraThreshold/oled-ui-astra-lite)（提交 `b3baa4b`），适配 240×135 ST7789V TFT，保留其全部核心交互与控件逻辑，同时面向外设快速测试做了扁平化菜单组织。
 
-首页的 FPS 入口连续切换两种接近的灰色，持续刷新整个屏幕并显示实际完成的帧率。其后的 Fields 入口交替更新偶数行和奇数行，每一场只发送其中一半左右的像素，显示每秒完成的场数和折算出的完整画面数。屏幕有 135 行，因此两场分别发送 68 行和 67 行；每行需单独设置地址窗口，命令开销不减半。短按 USER 或长按旋钮返回。这两个页面不使用普通动画的 20 ms 刷新间隔，用于测量刷新吞吐量；测试结果不代表面板扫描频率，也不等同于局部刷新的帧率。
+## 操作方式与 Astra UI Lite 交互特性
 
-各入口的页眉和菜单选中框沿用首页主题色：UART 为蓝色、Periph 为绿色、System 为琥珀色、Tests 为玫红色。状态提示和显示测试图案保留各自的颜色。
+- **旋钮旋转**：上下切换列表项（列表首尾循环）；进入滑块编辑时实时加减数值；在自定义页面（如 Display Test）内切换模式。
+- **旋钮短按**：进入子菜单、切换开关、触发按钮动作、进入/确认滑块编辑、进入自定义页面（带沙漏幕布转场）。
+- **旋钮长按（≥550 ms）或正面右下角 USER 键**：取消滑块编辑并恢复原值、退出自定义页面（带沙漏幕布转场）、返回上级菜单；在根目录按返回可退出至待机总览页（`in_astra = false`），在待机页短按旋钮调用 `ad_astra()` 即可带展开动画重新进入菜单。
 
-旋钮两相由 EXTI8（PA8）和 EXTI14（PB14）采集。相对上一版反转方向，菜单到首尾时停止。连续转动时按 50 ms 间隔逐项移动，反向转动会清除尚未显示的反方向积压。
+移植还原并适配了以下 Astra UI Lite 标志性交互与视觉元素（按 240×135 屏幕比例缩放，基于帧间隔 `dt` 归一化保证约 60 FPS 丝滑动画）：
 
-## 蜂鸣器和 RGB
+1. **列表扇形展开与相机自动跟随**：进入/退出目录时子项从顶部顺滑展开，超出 6 行视口时相机自动平滑滚屏。
+2. **动态变形反色选择器与棋盘格拖尾**：选择器高度/位置/宽度随文字与控件类型平滑变形（开关与滑块自动拉宽覆盖右侧控件），右侧保留 8 px 棋盘格过渡拖尾。
+3. **顶部渐变状态条与右侧平滑滚动条**：顶部实线渐变点阵装饰条，右侧带上下箭头端帽与居中防滑纹的平滑滑块滚动条。
+4. **顶部滑入信息栏（Info Bar）**：`astra_push_info_bar()`，带阴影、黑边遮罩、底边倒角线与动态宽度动画，用于开关切换、步进调参、取消操作等轻量反馈。
+5. **居中滑入弹窗（Pop-Up）**：`astra_push_pop_up()`，带阴影、黑边遮罩与自适应宽度圆角卡片，用于滑块保存确认、蜂鸣试听、串口发送回执及告警提示。
+6. **行内开关与闪烁滑块**：开关项右侧直接显示拨动状态框；滑块项短按进入编辑态后右侧数值闪烁，旋转即时生效到外设硬件，短按确认并弹出 Pop-Up，按返回取消并自动回滚到编辑前备份值。
+7. **自定义页沙漏幕布转场**：进入/退出 `user_item` 时落下带像素沙漏与棋盘格下沿的全屏幕布，遮挡完成瞬间切换页面并抬起幕布，且弹窗/信息栏可直接叠加在自定义页上方。
 
-Periph → Buzzer 提供 Low、Mid、High 三种频率预设（2.6、4.0、5.4 kHz），Volume 用 0–100% 设置相对驱动档位，Play 试听。音量档位映射到 TIM2 PWM 占空比，0% 静音，音量的实际听感取决于蜂鸣器的频响。默认 Mid、60%。
+## 菜单结构
 
-Periph → RGB LED 提供颜色轮换和 0–100% 亮度调节。默认 10%，保存时立即更新板载 RGB 灯。两项设置均保存在 RAM。
+| 顶层入口 | 内容与外设测试功能 |
+| --- | --- |
+| **Peripherals** | `ADC PA2`（实时电压、原始值、进度条与 36 点趋势折线图，短按手动采样）、`PWM Output`（PC15 1 kHz 行内开关）、`PWM Duty %`（0–100% 实时滑块）、`Play Beep`（蜂鸣试听 + 弹窗）、`Buzzer Tone`（Low 2.6k / Mid 4.0k / High 5.4k 循环）、`Buzzer Vol %`（0–100% 实时滑块）、`RGB Color`（Red/Green/Blue/Off 循环）、`RGB Bright %`（0–100% 实时滑块） |
+| **UART Ports** | `USART1`（PA9/PA10）、`USART2 DBG`（PA11/PA12 只读监看）、`UART4`（PA0/PA1）、`UART5`（PB13/PB12）。可调端口支持行内启停开关、波特率循环、帧格式循环、一键试发 `STM32C5 UART test` 及实时流量统计页 |
+| **TFT & Bench** | `Color Pattern`（彩条与纯色自检）、`Display Test`（旋钮切换红/绿/蓝/白/黑、15 档灰阶与像素网格）、`Full FPS`（全屏 48 MHz SPI 刷新率测试）、`Interlaced`（奇偶行隔行场刷新测试） |
+| **Widget Demo** | 集中体验 `Push Info Bar`、`Push Pop-Up`、`Demo Switch`、`Demo Slider` 以及 `Input & Curtain`（沙漏幕布转场 + 编码器计数 + 页内弹窗叠加） |
+| **System Info** | 显示 144 MHz 主频、运行时间、串口错误计数、外部 SPI Flash 状态（型号买错暂未测试）与 SPI1 48 MHz 状态 |
+| **Standby View** | 退出至待机总览仪表盘，集中显示 CPU、ADC、PWM、RGB 与运行时间，短按旋钮重新进入 Astra UI Lite |
 
-## UART 调试页
+## 串口终端
 
-| 端口 | TX | RX | 用途 |
-| --- | --- | --- | --- |
-| USART1 | PA9 | PA10 | 可启停和调参 |
-| USART2 | PA11 | PA12 | 调试终端，详情仅供监看 |
-| UART4 | PA0 | PA1 | 可启停和调参 |
-| UART5 | PB13 | PB12 | 可启停和调参 |
-
-从端口列表选中串口后短按进入详情。Enabled 在第一项。Baud 和 Format 支持旋钮切换候选值，短按应用。Traffic 显示 RX/TX 字节数、最后一个 RX 字节和接收错误数，短按可试发 `STM32C5 UART test`。USART2 保持终端参数 115200 8N1。
-
-屏幕右上角显示每秒写完且具有内容变化的 UI 帧数。仅 FPS 数字变化的刷新不计入，静止页面会降到 0 FPS。
-
-进入、返回和保存后回到上一级均使用约 190 ms 的横向页面过渡。过渡只移动内容区，页眉和按键提示留在原位。
-
-## 串口
-
-USART2 使用 115200、8N1，发送命令时以 CR、LF 或 CRLF 结尾。终端支持行编辑、历史和 Tab 补全。
+USART2 使用 115200、8N1，发送命令时以 CR、LF 或 CRLF 结尾。终端基于静态分配的 Embedded CLI（提交 `8e796cbf2263f055d43b6ad99b9ddc8feece4cfd`，[许可证](../third_party/embedded_cli/LICENSE.txt)），支持行编辑、历史和 Tab 补全。
 
 | 命令 | 功能 |
 | --- | --- |
 | `help` | 查看命令列表 |
 | `status` | 查看整机状态 |
 | `uart`、`uart 1` | 列出端口或查看指定端口的引脚与统计 |
-| `uart 1 on`、`uart 1 baud 9600`、`uart 1 frame 8E1`、`uart 1 test` | 启停、调参和试发，与屏幕使用同一端口状态 |
+| `uart 1 on`、`uart 1 baud 9600`、`uart 1 frame 8E1`、`uart 1 test` | 启停、调参和试发，与屏幕共享端口状态 |
 | `adc read` | 采样 PA2 |
 | `pwm on`、`pwm off`、`pwm duty 35` | 设置 PC15 的 1 kHz PWM 和占空比 |
 | `log tail` | 查看最近 12 条事件，SRAM 中保留 32 条 |
 | `beep`、`beep tone low`、`beep volume 35` | 播放、设置音调预设或相对音量 |
 | `rgb`、`rgb brightness 35` | 切换板载 RGB 颜色或设置亮度 |
-| `ui prev`、`ui next`、`ui enter`、`ui back` | 从终端导航屏幕 |
-| `tft pattern`、`tft probe`、`tft pins` | 原有彩条、整块显存和引脚诊断 |
+| `ui prev`、`ui next`、`ui enter`、`ui back` | 从终端远程导航屏幕 |
+| `tft pattern`、`tft probe`、`tft pins` | 彩条、整块显存和引脚诊断 |
 | `flash` | 显示外部 Flash 状态（新芯片到货前为待测试） |
 
 串口中断将输入字节放入固定容量队列，主循环处理命令和输出。菜单和终端通过同一个设备操作接口更新状态和日志。外部 SPI Flash 因型号购买错误暂未测试，日志保存在 SRAM。
 
-## Test Lab
+## 渲染与主机端测试
 
-首页把波轮转到 System 后面的 Tests，短按直接进入。USER 返回上一级，菜单会记住各层的选中项。Test Lab 每层菜单的选中框按时间基缓动，会平滑滑到新的一行，而不是瞬间跳转。
-
-- **Display → Solid colors** 可看红、绿、蓝、白、黑。**Gray steps** 显示 15 档灰阶。**Pixel grid** 可观察像素边界和网格连续性。
-- **Input** 计数下一项、上一项和短按，进入页面时重新计数。
-- **Widgets → Basic controls** 可试开关与滑杆。滑杆范围 0–100%，短按复位到 50%。**Confirm dialog** 可选取消或确认，再进入结果页。这里的开关和滑杆使用测试值，适合验证控件交互。
-- **Toggle Test → Check list** 提供 UART、ADC、PWM、RGB 四项独立开关，旋转移动焦点、短按切换。**Option row** 用旋钮按 10% 调值并显示刻度，短按复位到 50%。**Radio set** 三选一，旋转移动焦点，短按选中。
-
-System 页和 Test Lab 的进入、返回同样使用约 190 ms 的横向滑动，页眉和按键提示固定，只有内容区随过渡移动。Test Lab 的菜单选中框按时间基缓动；返回首页时选择框从列表位置移动到对应图标。
-
-在 LED_Test_cmake 目录运行以下命令，可在开发机上回归页面导航、选中框缓动和显示缓冲。
+- 绘图层使用 U8g2 240×135 1-bit 帧缓冲 + 8×4 前景色调网格，按最多 8 行条带做增量脏区比对，仅通过 48 MHz SPI1 发送有变化的矩形区域（初始化及诊断使用 9 MHz）。接线与驱动细节见 [TFT 屏幕接线与驱动](TFT_屏幕接线与驱动.md)。
+- 字体使用 `u8g2_font_8x13_mr`（菜单与正文）与 `u8g2_font_9x15B_mr`（页面标题与大字数值）。
+- 主机端回归测试覆盖菜单导航、首尾循环、开关切换、滑块确认与取消回滚、Info Bar / Pop-Up 生命周期、沙漏幕布转场、相机滚屏、待机页退出/重入以及全屏/隔行帧率测试。在 `LED_Test_cmake` 目录运行：
 
 ```sh
 cmake -S tests -B build/ui-host -G Ninja
@@ -69,20 +62,11 @@ cmake --build build/ui-host
 ctest --test-dir build/ui-host --output-on-failure
 ```
 
-## 绘图与来源
-
-正文、菜单和按键提示用 8×13 等宽字体，页眉用 9×15 粗体。首页一次显示四个入口，旋钮移动到边缘后横向滚动。UART 设置、串口统计和外设详情用两列显示标签与数值。[8×13 字体](https://github.com/olikraus/u8g2/blob/master/tools/font/build/single_font_files/u8g2_font_8x13_mr.c) · [9×15 粗体](https://github.com/olikraus/u8g2/blob/master/tools/font/build/single_font_files/u8g2_font_9x15B_mr.c)
-
-移植使用完整 Astra UI 上游进行比对，包含上游的磁贴、列表、选择器、相机及控件。C5 平台层用 U8g2 做 240×135 的 1-bit 绘图，完成的画面按最多 8 行条带与已发送内容比较，每轮只发送一个有变化的矩形，可以跳过同一条带内相隔较远的静态区域。旋钮移动时先发送完当前帧，再绘制最新选中位置，减少同一画面混入多个动画帧。动画按 20 ms 调度，完整页面的传输时间受 SPI 带宽限制。ST7789 保留实测通过的复位时序。UI 刷屏使用 48 MHz SPI1（144 MHz PSI 经 PSIK 1.5 分频，再由 SPI 二分频），像素数据按四字节打包写入 FIFO，初始化及诊断使用 9 MHz。48 MHz 高于 ST7789V 规格书 §7.4.3 的写时钟上限（约 15 MHz），本板实测显示正常。接线与驱动细节见 [TFT 屏幕接线与驱动](TFT_屏幕接线与驱动.md)。
-
-- Astra UI 使用提交 `88716a62f84c41838458fd159841fe67e6a86f87`。许可证保存为 GPL-3.0。C5 移植调整了配置共享、页面坐标初始化、帧缓冲长度及无 RTTI 构建。[上游源码](https://github.com/AstraThreshold/oled-ui-astra/tree/88716a62f84c41838458fd159841fe67e6a86f87) · [许可证](../third_party/astra/LICENSE)
-- Embedded CLI 使用提交 `8e796cbf2263f055d43b6ad99b9ddc8feece4cfd`，采用静态分配。[上游源码](https://github.com/funbiscuit/embedded-cli/tree/8e796cbf2263f055d43b6ad99b9ddc8feece4cfd) · [许可证](../third_party/embedded_cli/LICENSE.txt)
-
 ## 构建与恢复
 
-在 LED_Test_cmake 目录运行 `./build_c5.sh` 构建。需要烧录时可运行 `./build_c5.sh --flash`。
+在 `LED_Test_cmake` 目录运行 `./build_c5.sh` 构建，加 `--flash` 同时烧录。
 
-`build/board-backups/` 中保存了移植 Astra UI 前的 256 KiB 片内 Flash 备份 `pre-astra-ui.bin`。需要恢复时，从工程目录执行：
+`build/board-backups/` 中保存了移植前的 256 KiB 片内 Flash 备份 `pre-astra-ui.bin`。需要恢复时，从工程目录执行：
 
 ```sh
 arm-none-eabi-objcopy -I binary -O ihex --change-addresses 0x08000000 \

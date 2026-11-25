@@ -1,0 +1,443 @@
+#include "app/ui.c"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+uint32_t SystemCoreClock = 144000000U;
+static uint32_t tick;
+
+uint32_t HAL_GetTick(void)
+{
+  return tick;
+}
+
+static uint16_t frame[LCD_WIDTH * LCD_HEIGHT];
+static bool count_field_rows;
+static unsigned field_rows[2];
+
+static device_state_t sample = {
+  .adc_ready = true,
+  .adc_valid = true,
+  .pwm_ready = true,
+  .pwm_on = false,
+  .buzzer_ready = true,
+  .rgb_ready = true,
+  .adc_raw = 409,
+  .adc_mv = 329,
+  .rgb_index = 0,
+  .rgb_brightness = 10,
+  .pwm_duty = 50,
+  .buzzer_tone = 1,
+  .buzzer_volume = 60,
+  .adc_sample_at = 100
+};
+
+static unsigned beep_calls;
+static unsigned rgb_next_calls;
+static unsigned adc_read_calls;
+static unsigned tft_pattern_calls;
+static unsigned uart_tx_calls;
+
+const device_buzzer_tone_t device_buzzer_tones[DEVICE_BUZZER_TONE_COUNT] = {
+  {"Low", 2600}, {"Mid", 4000}, {"High", 5400}
+};
+
+const uart_port_info_t uart_ports[UART_PORT_COUNT] = {
+  {"USART1", "PA9", "PA10", 1, false},
+  {"USART2", "PA11", "PA12", 2, true},
+  {"UART4", "PA0", "PA1", 4, false},
+  {"UART5", "PB13", "PB12", 5, false}
+};
+
+const uint32_t uart_bauds[UART_BAUD_COUNT] = {
+  9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600
+};
+
+const char *const uart_formats[UART_FORMAT_COUNT] = {"8N1", "8E1", "8O1", "8N2"};
+
+static uart_port_status_t uart_sim[UART_PORT_COUNT] = {
+  {.baud = 115200, .format = 0, .enabled = false},
+  {.baud = 115200, .format = 0, .enabled = true, .rx_bytes = 42, .tx_bytes = 100, .has_rx = true, .last_rx = 0x55},
+  {.baud = 115200, .format = 0, .enabled = false},
+  {.baud = 115200, .format = 0, .enabled = false},
+};
+
+const device_state_t *device_state(void) { return &sample; }
+
+bool device_execute(device_action_t action)
+{
+  switch (action)
+  {
+    case DEVICE_ADC_READ:
+      ++adc_read_calls;
+      sample.adc_mv = 1650;
+      sample.adc_raw = 2048;
+      sample.adc_sample_at = tick;
+      return true;
+    case DEVICE_PWM_ON:
+      sample.pwm_on = true;
+      return true;
+    case DEVICE_PWM_OFF:
+      sample.pwm_on = false;
+      return true;
+    case DEVICE_PWM_TOGGLE:
+      sample.pwm_on = !sample.pwm_on;
+      return true;
+    case DEVICE_BEEP:
+      ++beep_calls;
+      return true;
+    case DEVICE_RGB_NEXT:
+      ++rgb_next_calls;
+      sample.rgb_index = (uint8_t)((sample.rgb_index + 1U) % 4U);
+      return true;
+    case DEVICE_TFT_PATTERN:
+      ++tft_pattern_calls;
+      return true;
+    default:
+      return true;
+  }
+}
+
+bool device_set_pwm_duty(uint8_t value) { sample.pwm_duty = value; return true; }
+bool device_set_buzzer_tone(unsigned value) { sample.buzzer_tone = (uint8_t)value; return true; }
+bool device_set_buzzer_volume(uint8_t value) { sample.buzzer_volume = value; return true; }
+bool device_set_rgb_brightness(uint8_t value) { sample.rgb_brightness = value; return true; }
+
+const char *device_rgb_name(unsigned idx)
+{
+  static const char *const names[4] = {"Red", "Green", "Blue", "Off"};
+  return idx < 4U ? names[idx] : "Unknown";
+}
+
+uint32_t console_rx_errors(void) { return 0U; }
+void console_report(const char *msg) { (void)msg; abort(); }
+
+uart_port_status_t uart_debug_status(unsigned port) { return uart_sim[port]; }
+
+bool uart_debug_enable(unsigned port, bool enabled)
+{
+  uart_sim[port].enabled = enabled;
+  return true;
+}
+
+bool uart_debug_set_format(unsigned port, unsigned baud_idx, unsigned format)
+{
+  uart_sim[port].baud = uart_bauds[baud_idx];
+  uart_sim[port].format = (uint8_t)format;
+  return true;
+}
+
+bool uart_debug_test_tx(unsigned port)
+{
+  if (!uart_sim[port].enabled) return false;
+  ++uart_tx_calls;
+  uart_sim[port].tx_bytes += 17U;
+  return true;
+}
+
+bool tft_write_rgb565(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint8_t *bytes)
+{
+  assert(w > 0U && h > 0U && h <= STRIP_ROWS && x + w <= LCD_WIDTH && y + h <= LCD_HEIGHT);
+  if (count_field_rows)
+  {
+    assert(x == 0U && w == LCD_WIDTH && h == 1U);
+    ++field_rows[y % 2U];
+  }
+  for (unsigned r = 0; r < h; ++r)
+  {
+    for (unsigned c = 0; c < w; ++c)
+    {
+      frame[(y + r) * LCD_WIDTH + x + c] = (uint16_t)((bytes[0] << 8U) | bytes[1]);
+      bytes += 2;
+    }
+  }
+  return true;
+}
+
+static void advance(unsigned ms)
+{
+  while (ms >= 16U)
+  {
+    tick += 16U;
+    ms -= 16U;
+    for (unsigned i = 0; i < 80U; ++i)
+      ui_poll(tick, true);
+  }
+}
+
+static unsigned count_non_bg_pixels(void)
+{
+  unsigned n = 0U;
+  for (unsigned i = 0; i < LCD_WIDTH * LCD_HEIGHT; ++i)
+    if (frame[i] != BACKGROUND_RGB565) ++n;
+  return n;
+}
+
+static void select_root_index(unsigned idx)
+{
+  assert(in_astra && !astra_is_in_user_item());
+  assert(astra_selector.selected_item->parent == astra_get_root_list());
+  while (astra_selector.selected_index != idx)
+  {
+    ui_input(UI_NEXT);
+    advance(64);
+  }
+}
+
+int main(void)
+{
+  ui_init();
+  assert(in_astra);
+  assert(astra_info_bar.is_running);
+  assert(strcmp(astra_info_bar.content, "Astra UI Lite") == 0);
+
+  /* Let entrance fan-out and info bar drop in */
+  advance(500);
+  assert(displayed_valid);
+  assert(count_non_bg_pixels() > 500U);
+  assert(astra_info_bar.arrived);
+
+  /* Let welcome info bar expire and retract */
+  advance(2000);
+  assert(!astra_info_bar.is_running);
+
+  /* 1. Root navigation & wrap-around */
+  const uint8_t root_count = astra_get_root_list()->child_num;
+  assert(root_count == 6U);
+  assert(astra_selector.selected_index == 0U);
+  ui_input(UI_PREVIOUS);
+  assert(astra_selector.selected_index == root_count - 1U);
+  ui_input(UI_NEXT);
+  assert(astra_selector.selected_index == 0U);
+
+  /* 2. Peripherals submenu: switch, slider (confirm & cancel), buttons, ADC user_item */
+  ui_input(UI_ENTER); /* Enter Peripherals */
+  advance(400);
+  assert(strcmp(astra_selector.selected_item->content, "ADC PA2") == 0);
+
+  /* Enter ADC user_item -> curtain drop & lift */
+  ui_input(UI_ENTER);
+  assert(!astra_exit_animation_finished);
+  advance(900);
+  assert(astra_exit_animation_finished);
+  assert(astra_is_in_user_item());
+  assert(count_non_bg_pixels() > 500U);
+
+  /* Trigger manual ADC sample inside user_item -> Info Bar */
+  ui_input(UI_ENTER);
+  assert(adc_read_calls == 1U);
+  assert(astra_info_bar.is_running);
+  assert(strstr(astra_info_bar.content, "1650 mV") != NULL);
+  advance(200);
+
+  /* Exit ADC user_item via curtain */
+  ui_input(UI_BACK);
+  assert(!astra_exit_animation_finished);
+  advance(900);
+  assert(astra_exit_animation_finished);
+  assert(!astra_is_in_user_item());
+
+  /* PWM Output switch_item */
+  ui_input(UI_NEXT);
+  assert(strcmp(astra_selector.selected_item->content, "PWM Output") == 0);
+  assert(!sample.pwm_on);
+  ui_input(UI_ENTER);
+  assert(sample.pwm_on);
+  assert(astra_info_bar.is_running);
+  assert(strstr(astra_info_bar.content, "ON") != NULL);
+  advance(200);
+
+  /* PWM Duty slider_item: edit -> live update -> Back cancels & restores backup! */
+  ui_input(UI_NEXT);
+  assert(strcmp(astra_selector.selected_item->content, "PWM Duty %") == 0);
+  assert(sample.pwm_duty == 50U);
+  ui_input(UI_ENTER); /* enter slider edit */
+  assert(astra_is_editing_slider());
+  ui_input(UI_NEXT);
+  ui_input(UI_NEXT);
+  assert(sample.pwm_duty == 60U);
+  advance(400); /* exercise blink animation */
+  ui_input(UI_BACK); /* cancel -> restores 50% */
+  assert(!astra_is_editing_slider());
+  assert(sample.pwm_duty == 50U);
+  assert(strcmp(astra_info_bar.content, "Canceled") == 0);
+
+  /* PWM Duty slider_item: edit -> Enter confirms + Pop-Up! */
+  ui_input(UI_ENTER);
+  ui_input(UI_PREVIOUS);
+  assert(sample.pwm_duty == 45U);
+  ui_input(UI_ENTER);
+  assert(!astra_is_editing_slider());
+  assert(sample.pwm_duty == 45U);
+  assert(astra_pop_up.is_running);
+  assert(strstr(astra_pop_up.content, "45%") != NULL);
+  advance(400);
+  assert(astra_pop_up.arrived);
+  advance(1800);
+  assert(!astra_pop_up.is_running);
+
+  /* Play Beep, Buzzer Tone, Buzzer Vol, RGB Color, RGB Bright (tests camera auto-scroll too!) */
+  ui_input(UI_NEXT); /* Play Beep */
+  ui_input(UI_ENTER);
+  assert(beep_calls == 1U && astra_pop_up.is_running);
+
+  ui_input(UI_NEXT); /* Buzzer Tone */
+  ui_input(UI_ENTER);
+  assert(sample.buzzer_tone == 2U && astra_info_bar.is_running);
+
+  ui_input(UI_NEXT); /* Buzzer Vol % (index 5, still fits in 6-row viewport) */
+  advance(200);
+  assert(astra_camera.y_camera == 0.0f);
+
+  ui_input(UI_NEXT); /* RGB Color (index 6 -> camera scrolls down!) */
+  advance(400);
+  assert(astra_camera.y_camera < 0.0f);
+  ui_input(UI_ENTER);
+  assert(rgb_next_calls == 1U && sample.rgb_index == 1U);
+
+  ui_input(UI_NEXT); /* RGB Bright % */
+  ui_input(UI_ENTER);
+  ui_input(UI_NEXT);
+  ui_input(UI_ENTER);
+  assert(sample.rgb_brightness == 15U);
+
+  /* Back to root, verify selector returned to Peripherals (index 0) */
+  ui_input(UI_BACK);
+  advance(400);
+  assert(astra_selector.selected_item->parent == astra_get_root_list());
+  assert(astra_selector.selected_index == 0U);
+
+  /* 3. UART Ports submenu */
+  select_root_index(1U);
+  ui_input(UI_ENTER); /* Enter UART Ports */
+  advance(300);
+  ui_input(UI_ENTER); /* Enter USART1 */
+  advance(300);
+  ui_input(UI_ENTER); /* Toggle Enabled ON */
+  assert(uart_sim[0].enabled);
+  ui_input(UI_NEXT);  /* Baud Rate */
+  ui_input(UI_ENTER);
+  assert(uart_sim[0].baud == 230400U);
+  ui_input(UI_NEXT);  /* Format */
+  ui_input(UI_ENTER);
+  assert(uart_sim[0].format == 1U);
+  ui_input(UI_NEXT);  /* Send Test */
+  ui_input(UI_ENTER);
+  assert(uart_tx_calls == 1U);
+  ui_input(UI_NEXT);  /* Traffic user_item */
+  ui_input(UI_ENTER);
+  advance(900);
+  assert(astra_is_in_user_item());
+  ui_input(UI_ENTER); /* Send test from traffic view */
+  assert(uart_tx_calls == 2U);
+  ui_input(UI_BACK);
+  advance(900);
+  ui_input(UI_BACK); /* Back to UART Ports */
+  ui_input(UI_BACK); /* Back to Root */
+  advance(300);
+
+  /* 4. TFT & Bench: Display Test, Full FPS, Interlaced Fields */
+  select_root_index(2U);
+  ui_input(UI_ENTER); /* Enter TFT & Bench */
+  advance(300);
+  ui_input(UI_ENTER); /* Color Pattern */
+  assert(tft_pattern_calls == 1U);
+
+  ui_input(UI_NEXT); /* Display Test */
+  ui_input(UI_ENTER);
+  advance(900);
+  assert(astra_is_in_user_item());
+  for (unsigned m = 0; m < DISPLAY_MODE_COUNT; ++m)
+  {
+    ui_input(UI_NEXT);
+    advance(80);
+  }
+  ui_input(UI_BACK);
+  advance(900);
+
+  /* Full FPS */
+  ui_input(UI_NEXT);
+  ui_input(UI_ENTER);
+  advance(900);
+  assert(benchmark_full && astra_exit_animation_finished);
+  const unsigned frames_before = updated_frames;
+  for (unsigned i = 0; i < 150U; ++i) ui_poll(tick, true);
+  assert(updated_frames > frames_before + 1U);
+  ui_input(UI_BACK);
+  advance(900);
+  assert(!benchmark_full);
+
+  /* Interlaced Fields */
+  ui_input(UI_NEXT);
+  ui_input(UI_ENTER);
+  advance(900);
+  assert(interlaced_active());
+  while (flushing) flush_strip();
+  field_rows[0] = field_rows[1] = 0U;
+  count_field_rows = true;
+  start_flush();
+  while (flushing) flush_strip();
+  start_flush();
+  while (flushing) flush_strip();
+  count_field_rows = false;
+  assert(field_rows[0] == (LCD_HEIGHT + 1U) / 2U);
+  assert(field_rows[1] == LCD_HEIGHT / 2U);
+  ui_input(UI_BACK);
+  advance(900);
+  assert(!benchmark_interlaced);
+  ui_input(UI_BACK); /* Back to Root */
+  advance(300);
+
+  /* 5. Widget Demo: Info Bar, Pop-Up, Input & Curtain */
+  select_root_index(3U);
+  ui_input(UI_ENTER);
+  advance(300);
+  ui_input(UI_ENTER); /* Push Info Bar */
+  assert(astra_info_bar.is_running);
+  ui_input(UI_NEXT);
+  ui_input(UI_ENTER); /* Push Pop-Up */
+  assert(astra_pop_up.is_running);
+  ui_input(UI_NEXT); /* Demo Switch */
+  ui_input(UI_ENTER);
+  assert(!demo_switch_val);
+  ui_input(UI_NEXT); /* Demo Slider */
+  ui_input(UI_NEXT); /* Input & Curtain */
+  ui_input(UI_ENTER);
+  advance(900);
+  assert(astra_is_in_user_item());
+  ui_input(UI_NEXT);
+  ui_input(UI_PREVIOUS);
+  ui_input(UI_ENTER);
+  assert(input_cnt_next == 1U && input_cnt_prev == 1U && input_cnt_press == 1U);
+  assert(astra_pop_up.is_running);
+  ui_input(UI_BACK);
+  advance(900);
+  ui_input(UI_BACK);
+  advance(300);
+
+  /* 6. System Info & Standby Dashboard exit/re-entry */
+  select_root_index(4U);
+  ui_input(UI_ENTER);
+  advance(900);
+  assert(astra_is_in_user_item());
+  ui_input(UI_BACK);
+  advance(900);
+
+  /* Back at root -> Standby Dashboard (in_astra == false) */
+  ui_input(UI_BACK);
+  assert(!in_astra);
+  advance(300);
+  assert(count_non_bg_pixels() > 400U);
+
+  /* Press Dial on Standby -> ad_astra() re-enters Astra UI Lite! */
+  ui_input(UI_ENTER);
+  assert(in_astra);
+  assert(astra_info_bar.is_running);
+  advance(500);
+  assert(astra_selector.selected_index == 0U);
+
+  printf("All Astra UI Lite navigation, widget, popup, curtain & benchmark tests passed!\n");
+  return 0;
+}

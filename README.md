@@ -1,12 +1,12 @@
 # STM32C5_Project
 
-基于 STM32C542CCU6 核心板的板级验证工程：144 MHz 主频，板载 1.14 英寸 ST7789V TFT 运行移植的 Astra UI，配合旋钮、USART2 串口终端和板载外设测试。
+基于 STM32C542CCU6 核心板的板级验证工程：144 MHz 主频，板载 1.14 英寸 ST7789V TFT 运行纯 C 移植的 Astra UI Lite（含滑入信息栏、弹窗、行内开关/滑块与沙漏幕布转场），配合旋钮、USART2 串口终端和板载外设测试。
 
 ## 目录
 
 | 路径 | 说明 |
 | --- | --- |
-| [LED_Test_cmake](LED_Test_cmake) | 主工程：Astra UI、串口终端、UART/ADC/PWM/蜂鸣器/RGB 测试，CMake + Ninja |
+| [LED_Test_cmake](LED_Test_cmake) | 主工程：Astra UI Lite、串口终端、UART/ADC/PWM/蜂鸣器/RGB 测试，CMake + Ninja |
 | [LED_Test.ioc2](LED_Test.ioc2) | STM32CubeMX2 配置，生成代码位于 `LED_Test_cmake/generated` |
 | [TFT114_Vendor_Test](TFT114_Vendor_Test) | 厂家 ST7789 例程的独立移植，GPIO 模拟 SPI 纯色轮播，用于屏幕对照 |
 
@@ -33,5 +33,5 @@ cd LED_Test_cmake
 
 ## 文档
 
-- [Astra UI 与串口终端](LED_Test_cmake/docs/Astra_UI_与串口终端.md)：页面操作、终端命令、显示刷新机制、主机端测试
+- [Astra UI Lite 与串口终端](LED_Test_cmake/docs/Astra_UI_与串口终端.md)：交互特性、外设菜单、终端命令、渲染机制与主机端测试
 - [TFT 屏幕接线与驱动](LED_Test_cmake/docs/TFT_屏幕接线与驱动.md)：原理图、引脚、复位时序与 SPI 配置

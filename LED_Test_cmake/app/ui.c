@@ -1,0 +1,1226 @@
+#include "ui.h"
+#include "astra_ui_core.h"
+#include "astra_ui_drawer.h"
+#include "astra_ui_item.h"
+#include "console.h"
+#include "device.h"
+#include "stm32c5xx.h"
+#include "stm32c5xx_hal.h"
+#include "tft_test.h"
+#include "uart_debug.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+enum {
+  TILE_ROWS = (LCD_HEIGHT + 7U) / 8U,
+  FRAME_BYTES = LCD_WIDTH * TILE_ROWS,
+  STRIP_ROWS = 8U,
+  COLOR_WIDTH = 8U,
+  COLOR_CELL_ROWS = 4U,
+  COLOR_COLUMNS = LCD_WIDTH / COLOR_WIDTH,
+  COLOR_ROWS = (LCD_HEIGHT + COLOR_CELL_ROWS - 1U) / COLOR_CELL_ROWS,
+  RENDER_INTERVAL_MS = 16U,
+  INPUT_RENDER_MIN_MS = 8U,
+  LIVE_REFRESH_MS = 100U,
+  BACKGROUND_RGB565 = 0x0843U,
+  MARGIN = 10,
+  HEADER_LINE = 24,
+  FOOTER_LINE = 117,
+  ADC_HISTORY_LEN = 36,
+};
+
+/* ---------- Palette & Dirty-Strip TFT Flush ---------- */
+
+static uint16_t palette[ASTRA_TONE_COUNT];
+static uint8_t displayed[FRAME_BYTES];
+static uint8_t displayed_colors[COLOR_ROWS * COLOR_COLUMNS];
+static uint8_t strip[LCD_WIDTH * STRIP_ROWS * 2U] __attribute__((aligned(4)));
+
+static bool started;
+static bool displayed_valid;
+static bool flushing;
+static bool input_pending;
+static bool content_written;
+static bool benchmark_full;
+static bool benchmark_interlaced;
+static bool benchmark_field_odd;
+static bool benchmark_phase;
+
+static unsigned next_y;
+static unsigned next_x;
+static uint32_t last_render;
+static uint32_t fps_since;
+static unsigned updated_frames;
+static unsigned current_fps;
+
+static void init_palette(void)
+{
+  palette[ASTRA_TONE_NEUTRAL]    = 0xEFFFU;
+  palette[ASTRA_TONE_BLUE]       = 0x7DDFU;
+  palette[ASTRA_TONE_MINT]       = 0x6F58U;
+  palette[ASTRA_TONE_AMBER]      = 0xFDF2U;
+  palette[ASTRA_TONE_ROSE]       = 0xFCB7U;
+  palette[ASTRA_TONE_SLATE]      = 0x94D3U;
+  palette[ASTRA_TONE_TEST_RED]   = 0xF800U;
+  palette[ASTRA_TONE_TEST_GREEN] = 0x07E0U;
+  palette[ASTRA_TONE_TEST_BLUE]  = 0x001FU;
+  palette[ASTRA_TONE_TEST_WHITE] = 0xFFFFU;
+  palette[ASTRA_TONE_BENCH_A]    = 0x632CU;
+  palette[ASTRA_TONE_BENCH_B]    = 0x6B6DU;
+  for (unsigned i = 0; i < ASTRA_TONE_GRAY_COUNT; ++i)
+  {
+    const unsigned v = 255U * i / (ASTRA_TONE_GRAY_COUNT - 1U);
+    palette[ASTRA_TONE_GRAY_BASE + i] = (uint16_t)(((v >> 3U) << 11U) | ((v >> 2U) << 5U) | (v >> 3U));
+  }
+}
+
+static bool interlaced_active(void)
+{
+  return benchmark_interlaced && astra_exit_animation_finished;
+}
+
+static void start_flush(void)
+{
+  next_x = 0U;
+  next_y = (interlaced_active() && benchmark_field_odd) ? 1U : 0U;
+  flushing = true;
+  content_written = false;
+}
+
+static bool cell_changed(const uint8_t *canvas, const uint8_t *colors,
+                         unsigned tile_offset, unsigned y_start, unsigned count, unsigned cell)
+{
+  const unsigned start = tile_offset + cell * COLOR_WIDTH;
+  const unsigned mask = ((1U << count) - 1U) << (y_start % 8U);
+  unsigned retint_mask = 0U;
+  for (unsigned y = y_start; y < y_start + count; y += COLOR_CELL_ROWS)
+  {
+    const unsigned color_index = (y / COLOR_CELL_ROWS) * COLOR_COLUMNS + cell;
+    const unsigned bits = (y_start + count - y < COLOR_CELL_ROWS) ? (y_start + count - y) : COLOR_CELL_ROWS;
+    if (colors[color_index] != displayed_colors[color_index])
+      retint_mask |= ((1U << bits) - 1U) << (y % 8U);
+  }
+  for (unsigned x = start; x < start + COLOR_WIDTH; ++x)
+  {
+    if ((((canvas[x] ^ displayed[x]) & mask) | (canvas[x] & retint_mask)) != 0U)
+      return true;
+  }
+  return false;
+}
+
+static void flush_strip(void)
+{
+  const uint8_t *canvas = astra_driver_canvas_buffer();
+  const uint8_t *colors = astra_driver_color_buffer();
+
+  if (interlaced_active())
+  {
+    if (next_y >= LCD_HEIGHT)
+    {
+      flushing = false;
+      benchmark_field_odd = !benchmark_field_odd;
+      ++updated_frames;
+      return;
+    }
+    const unsigned tile_offset = (next_y / 8U) * LCD_WIDTH;
+    const unsigned color_offset = (next_y / COLOR_CELL_ROWS) * COLOR_COLUMNS;
+    const unsigned pixel_mask = 1U << (next_y % 8U);
+    unsigned offset = 0U;
+    for (unsigned cell = 0; cell < COLOR_COLUMNS; ++cell)
+    {
+      const uint16_t color = palette[colors[color_offset + cell]];
+      for (unsigned x = cell * COLOR_WIDTH; x < (cell + 1U) * COLOR_WIDTH; ++x)
+      {
+        const uint16_t pixel = (canvas[tile_offset + x] & pixel_mask) ? color : BACKGROUND_RGB565;
+        strip[offset++] = (uint8_t)(pixel >> 8U);
+        strip[offset++] = (uint8_t)pixel;
+      }
+    }
+    if (!tft_write_rgb565(0U, (uint16_t)next_y, LCD_WIDTH, 1U, strip))
+    {
+      flushing = false;
+      displayed_valid = false;
+      console_report("TFT UI: refresh failed");
+      return;
+    }
+    next_y += 2U;
+    return;
+  }
+
+  while (next_y < LCD_HEIGHT)
+  {
+    const unsigned count = (LCD_HEIGHT - next_y < STRIP_ROWS) ? (LCD_HEIGHT - next_y) : STRIP_ROWS;
+    const unsigned mask = ((1U << count) - 1U) << (next_y % 8U);
+    const unsigned tile_offset = (next_y / 8U) * LCD_WIDTH;
+
+    unsigned first_cell = next_x;
+    unsigned end_cell = COLOR_COLUMNS;
+    if (displayed_valid)
+    {
+      while (first_cell < COLOR_COLUMNS && !cell_changed(canvas, colors, tile_offset, next_y, count, first_cell))
+        ++first_cell;
+      end_cell = first_cell;
+      for (unsigned cell = first_cell; cell < COLOR_COLUMNS; ++cell)
+      {
+        if (cell_changed(canvas, colors, tile_offset, next_y, count, cell))
+          end_cell = cell + 1U;
+        if (cell >= end_cell + 1U)
+          break;
+      }
+    }
+    if (first_cell >= COLOR_COLUMNS)
+    {
+      next_y += count;
+      next_x = 0U;
+      continue;
+    }
+
+    const unsigned first = first_cell * COLOR_WIDTH;
+    const unsigned end = end_cell * COLOR_WIDTH;
+    unsigned offset = 0U;
+    for (unsigned y = next_y; y < next_y + count; ++y)
+    {
+      const unsigned color_offset = (y / COLOR_CELL_ROWS) * COLOR_COLUMNS;
+      const unsigned pixel_mask = 1U << (y % 8U);
+      for (unsigned cell = first_cell; cell < end_cell; ++cell)
+      {
+        const uint16_t color = palette[colors[color_offset + cell]];
+        for (unsigned x = cell * COLOR_WIDTH; x < (cell + 1U) * COLOR_WIDTH; ++x)
+        {
+          const uint16_t pixel = (canvas[tile_offset + x] & pixel_mask) ? color : BACKGROUND_RGB565;
+          strip[offset++] = (uint8_t)(pixel >> 8U);
+          strip[offset++] = (uint8_t)pixel;
+        }
+      }
+    }
+
+    if (!tft_write_rgb565((uint16_t)first, (uint16_t)next_y, (uint16_t)(end - first), (uint16_t)count, strip))
+    {
+      flushing = false;
+      displayed_valid = false;
+      console_report("TFT UI: refresh failed");
+      return;
+    }
+
+    for (unsigned x = first; x < end; ++x)
+    {
+      const unsigned index = tile_offset + x;
+      displayed[index] = (uint8_t)((displayed[index] & ~mask) | (canvas[index] & mask));
+    }
+    for (unsigned y = next_y; y < next_y + count; y += COLOR_CELL_ROWS)
+    {
+      const unsigned color_offset = (y / COLOR_CELL_ROWS) * COLOR_COLUMNS;
+      memcpy(displayed_colors + color_offset + first_cell, colors + color_offset + first_cell, end_cell - first_cell);
+    }
+    content_written |= (!in_astra || astra_is_in_user_item()) ? (next_y >= HEADER_LINE || first < 160U) : true;
+    next_x = end_cell;
+    return;
+  }
+
+  displayed_valid = true;
+  flushing = false;
+  if (content_written) ++updated_frames;
+}
+
+/* ---------- Drawing Helpers for User Pages & Standby ---------- */
+
+static void draw_right_str(int16_t right, int16_t y, const char *str)
+{
+  const int16_t w = oled_get_str_width(str);
+  oled_draw_str((int16_t)(right > w ? right - w : 0), y, str);
+}
+
+static void draw_page_header(const char *title, astra_tone_t tone)
+{
+  astra_driver_set_accent(0, 0, LCD_WIDTH, HEADER_LINE + 1, tone);
+  oled_set_draw_color(1);
+  astra_set_font(u8g2_font_9x15B_mr);
+  oled_draw_str(MARGIN, 17, title);
+  astra_set_font(u8g2_font_8x13_mr);
+  char meter[14];
+  snprintf(meter, sizeof(meter), "%u FPS", current_fps);
+  draw_right_str(LCD_WIDTH - MARGIN, 17, meter);
+  oled_draw_H_line(MARGIN, HEADER_LINE, LCD_WIDTH - 2 * MARGIN);
+}
+
+static void draw_page_footer(const char *left, const char *right)
+{
+  astra_driver_set_accent(0, FOOTER_LINE, LCD_WIDTH, LCD_HEIGHT - FOOTER_LINE, ASTRA_TONE_SLATE);
+  oled_set_draw_color(1);
+  astra_set_font(u8g2_font_8x13_mr);
+  oled_draw_H_line(MARGIN, FOOTER_LINE, LCD_WIDTH - 2 * MARGIN);
+  if (left != NULL && left[0] != '\0') oled_draw_str(MARGIN, 131, left);
+  if (right != NULL && right[0] != '\0') draw_right_str(LCD_WIDTH - MARGIN, 131, right);
+}
+
+static void draw_status_row(int16_t y, const char *label, const char *value, astra_tone_t tone)
+{
+  astra_set_font(u8g2_font_8x13_mr);
+  oled_set_draw_color(1);
+  oled_draw_str(MARGIN, y, label);
+  astra_driver_set_accent(108, (int16_t)(y - 11), LCD_WIDTH - 108, 13, tone);
+  draw_right_str(LCD_WIDTH - MARGIN, y, value);
+}
+
+/* ---------- Peripheral Bound Values & Badges ---------- */
+
+static bool ui_pwm_on;
+static int16_t ui_pwm_duty;
+static int16_t ui_buzzer_volume;
+static int16_t ui_rgb_brightness;
+
+static bool ui_uart_en[UART_PORT_COUNT];
+static char badge_tone[16];
+static char badge_rgb[12];
+static char badge_adc[12];
+static char badge_uart_state[UART_PORT_COUNT][8];
+static char badge_uart_baud[UART_PORT_COUNT][10];
+static char badge_uart_fmt[UART_PORT_COUNT][8];
+
+static bool demo_switch_val = true;
+static int16_t demo_slider_val = 50;
+static unsigned demo_info_idx;
+static unsigned demo_popup_idx;
+
+static unsigned active_uart_port;
+static uint16_t adc_history[ADC_HISTORY_LEN];
+static unsigned adc_hist_head;
+static unsigned adc_hist_count;
+static uint32_t adc_last_recorded_at;
+
+static unsigned display_test_mode;
+static uint32_t input_cnt_next;
+static uint32_t input_cnt_prev;
+static uint32_t input_cnt_press;
+
+static void (*active_user_input)(ui_event_t event);
+
+static unsigned find_baud_index(uint32_t rate)
+{
+  for (unsigned i = 0; i < UART_BAUD_COUNT; ++i)
+    if (uart_bauds[i] == rate) return i;
+  return 0U;
+}
+
+static void refresh_dynamic_badges(void)
+{
+  const device_state_t *s = device_state();
+  const device_buzzer_tone_t *t = &device_buzzer_tones[s->buzzer_tone];
+  snprintf(badge_tone, sizeof(badge_tone), "%s", t->name);
+  snprintf(badge_rgb, sizeof(badge_rgb), "%s", s->rgb_ready ? device_rgb_name(s->rgb_index) : "N/A");
+  if (s->adc_valid)
+    snprintf(badge_adc, sizeof(badge_adc), "%umV", (unsigned)s->adc_mv);
+  else
+    snprintf(badge_adc, sizeof(badge_adc), "--");
+
+  for (unsigned p = 0; p < UART_PORT_COUNT; ++p)
+  {
+    const uart_port_status_t u = uart_debug_status(p);
+    ui_uart_en[p] = u.enabled;
+    snprintf(badge_uart_state[p], sizeof(badge_uart_state[p]), "%s",
+             uart_ports[p].monitor ? "MON" : (u.enabled ? "ON" : "OFF"));
+    snprintf(badge_uart_baud[p], sizeof(badge_uart_baud[p]), "%lu", (unsigned long)u.baud);
+    snprintf(badge_uart_fmt[p], sizeof(badge_uart_fmt[p]), "%s", uart_formats[u.format]);
+  }
+}
+
+/* ---------- Peripheral Item Callbacks ---------- */
+
+static void cb_pwm_sync(void)
+{
+  ui_pwm_on = device_state()->pwm_on;
+}
+
+static void cb_pwm_toggle(void)
+{
+  if (device_execute(ui_pwm_on ? DEVICE_PWM_ON : DEVICE_PWM_OFF))
+    astra_push_info_bar(ui_pwm_on ? "PWM PC15: ON" : "PWM PC15: OFF", 1000);
+  else
+    astra_push_pop_up("PWM Unavailable", 1200);
+  ui_pwm_on = device_state()->pwm_on;
+}
+
+static void cb_pwm_duty_sync(void)
+{
+  ui_pwm_duty = (int16_t)device_state()->pwm_duty;
+}
+
+static void cb_pwm_duty_change(void)
+{
+  (void)device_set_pwm_duty((uint8_t)ui_pwm_duty);
+}
+
+static void cb_pwm_duty_confirm(void)
+{
+  (void)device_set_pwm_duty((uint8_t)ui_pwm_duty);
+  char msg[32];
+  snprintf(msg, sizeof(msg), "PWM Duty: %d%%", (int)ui_pwm_duty);
+  astra_push_pop_up(msg, 1100);
+}
+
+static void cb_beep_play(void)
+{
+  const device_state_t *s = device_state();
+  const device_buzzer_tone_t *t = &device_buzzer_tones[s->buzzer_tone];
+  char msg[36];
+  if (device_execute(DEVICE_BEEP))
+    snprintf(msg, sizeof(msg), "Beep %s %uHz", t->name, (unsigned)t->frequency_hz);
+  else
+    snprintf(msg, sizeof(msg), "Buzzer Unavailable");
+  astra_push_pop_up(msg, 1000);
+}
+
+static void cb_buzzer_tone_cycle(void)
+{
+  const unsigned next = (device_state()->buzzer_tone + 1U) % DEVICE_BUZZER_TONE_COUNT;
+  (void)device_set_buzzer_tone(next);
+  refresh_dynamic_badges();
+  const device_buzzer_tone_t *t = &device_buzzer_tones[device_state()->buzzer_tone];
+  char msg[36];
+  snprintf(msg, sizeof(msg), "Tone: %s (%uHz)", t->name, (unsigned)t->frequency_hz);
+  astra_push_info_bar(msg, 1100);
+}
+
+static void cb_buzzer_vol_sync(void)
+{
+  ui_buzzer_volume = (int16_t)device_state()->buzzer_volume;
+}
+
+static void cb_buzzer_vol_change(void)
+{
+  (void)device_set_buzzer_volume((uint8_t)ui_buzzer_volume);
+}
+
+static void cb_buzzer_vol_confirm(void)
+{
+  (void)device_set_buzzer_volume((uint8_t)ui_buzzer_volume);
+  char msg[32];
+  snprintf(msg, sizeof(msg), "Buzzer Vol: %d%%", (int)ui_buzzer_volume);
+  astra_push_pop_up(msg, 1100);
+}
+
+static void cb_rgb_cycle(void)
+{
+  if (device_execute(DEVICE_RGB_NEXT))
+  {
+    refresh_dynamic_badges();
+    char msg[28];
+    snprintf(msg, sizeof(msg), "RGB: %s", device_rgb_name(device_state()->rgb_index));
+    astra_push_info_bar(msg, 1000);
+  }
+  else
+  {
+    astra_push_pop_up("RGB Unavailable", 1200);
+  }
+}
+
+static void cb_rgb_bright_sync(void)
+{
+  ui_rgb_brightness = (int16_t)device_state()->rgb_brightness;
+}
+
+static void cb_rgb_bright_change(void)
+{
+  (void)device_set_rgb_brightness((uint8_t)ui_rgb_brightness);
+}
+
+static void cb_rgb_bright_confirm(void)
+{
+  (void)device_set_rgb_brightness((uint8_t)ui_rgb_brightness);
+  char msg[32];
+  snprintf(msg, sizeof(msg), "RGB Bright: %d%%", (int)ui_rgb_brightness);
+  astra_push_pop_up(msg, 1100);
+}
+
+/* ---------- UART Callbacks (Ports 0=USART1, 2=UART4, 3=UART5) ---------- */
+
+static void uart_enable_port(unsigned p)
+{
+  char msg[32];
+  if (uart_debug_enable(p, ui_uart_en[p]))
+  {
+    snprintf(msg, sizeof(msg), "%s: %s", uart_ports[p].name, ui_uart_en[p] ? "ON" : "OFF");
+    astra_push_info_bar(msg, 1000);
+  }
+  else
+  {
+    snprintf(msg, sizeof(msg), "%s Busy", uart_ports[p].name);
+    astra_push_pop_up(msg, 1100);
+  }
+  refresh_dynamic_badges();
+}
+
+static void uart_cycle_baud(unsigned p)
+{
+  const uart_port_status_t u = uart_debug_status(p);
+  const unsigned next = (find_baud_index(u.baud) + 1U) % UART_BAUD_COUNT;
+  char msg[36];
+  if (uart_debug_set_format(p, next, u.format))
+  {
+    snprintf(msg, sizeof(msg), "%s %lu", uart_ports[p].name, (unsigned long)uart_bauds[next]);
+    astra_push_info_bar(msg, 1100);
+  }
+  else
+  {
+    snprintf(msg, sizeof(msg), "%s Busy", uart_ports[p].name);
+    astra_push_pop_up(msg, 1100);
+  }
+  refresh_dynamic_badges();
+}
+
+static void uart_cycle_format(unsigned p)
+{
+  const uart_port_status_t u = uart_debug_status(p);
+  const unsigned next = (u.format + 1U) % UART_FORMAT_COUNT;
+  char msg[36];
+  if (uart_debug_set_format(p, find_baud_index(u.baud), next))
+  {
+    snprintf(msg, sizeof(msg), "%s %s", uart_ports[p].name, uart_formats[next]);
+    astra_push_info_bar(msg, 1100);
+  }
+  else
+  {
+    snprintf(msg, sizeof(msg), "%s Busy", uart_ports[p].name);
+    astra_push_pop_up(msg, 1100);
+  }
+  refresh_dynamic_badges();
+}
+
+static void uart_send_test(unsigned p)
+{
+  char msg[36];
+  if (uart_debug_test_tx(p))
+  {
+    snprintf(msg, sizeof(msg), "%s TX Sent!", uart_ports[p].name);
+    astra_push_pop_up(msg, 1100);
+  }
+  else
+  {
+    snprintf(msg, sizeof(msg), "%s Off or Busy", uart_ports[p].name);
+    astra_push_pop_up(msg, 1200);
+  }
+}
+
+static void cb_u0_sync(void) { ui_uart_en[0] = uart_debug_status(0).enabled; }
+static void cb_u0_en(void)   { uart_enable_port(0); }
+static void cb_u0_baud(void) { uart_cycle_baud(0); }
+static void cb_u0_fmt(void)  { uart_cycle_format(0); }
+static void cb_u0_tx(void)   { uart_send_test(0); }
+
+static void cb_u2_sync(void) { ui_uart_en[2] = uart_debug_status(2).enabled; }
+static void cb_u2_en(void)   { uart_enable_port(2); }
+static void cb_u2_baud(void) { uart_cycle_baud(2); }
+static void cb_u2_fmt(void)  { uart_cycle_format(2); }
+static void cb_u2_tx(void)   { uart_send_test(2); }
+
+static void cb_u3_sync(void) { ui_uart_en[3] = uart_debug_status(3).enabled; }
+static void cb_u3_en(void)   { uart_enable_port(3); }
+static void cb_u3_baud(void) { uart_cycle_baud(3); }
+static void cb_u3_fmt(void)  { uart_cycle_format(3); }
+static void cb_u3_tx(void)   { uart_send_test(3); }
+
+/* ---------- TFT & Widget Demo Callbacks ---------- */
+
+static void cb_tft_pattern(void)
+{
+  if (device_execute(DEVICE_TFT_PATTERN))
+    astra_push_info_bar("TFT Color Pattern", 1000);
+  else
+    astra_push_pop_up("TFT Busy", 1000);
+}
+
+static void cb_demo_info_bar(void)
+{
+  static const char *const msgs[] = {
+    "Info Bar: 144 MHz OK",
+    "SPI1 TFT @ 48 MHz",
+    "Short & Smooth Toast",
+    "Astra UI Lite Ready!"
+  };
+  astra_push_info_bar(msgs[demo_info_idx], 1500);
+  demo_info_idx = (demo_info_idx + 1U) % (sizeof(msgs) / sizeof(msgs[0]));
+}
+
+static void cb_demo_popup(void)
+{
+  static const char *const msgs[] = {
+    "Pop-Up: Saved!",
+    "Astra Lite Pop-Up",
+    "Auto-Resizing Card!",
+    "Center Alert Demo"
+  };
+  astra_push_pop_up(msgs[demo_popup_idx], 1500);
+  demo_popup_idx = (demo_popup_idx + 1U) % (sizeof(msgs) / sizeof(msgs[0]));
+}
+
+static void cb_demo_switch(void)
+{
+  astra_push_info_bar(demo_switch_val ? "Demo Switch: ON" : "Demo Switch: OFF", 1000);
+}
+
+static void cb_demo_slider_confirm(void)
+{
+  char msg[32];
+  snprintf(msg, sizeof(msg), "Slider Saved: %d", (int)demo_slider_val);
+  astra_push_pop_up(msg, 1200);
+}
+
+static void cb_enter_standby(void)
+{
+  in_astra = false;
+  astra_push_info_bar("Standby Dashboard", 1000);
+}
+
+/* ---------- User Items (Custom Interactive Pages with Curtain Transition) ---------- */
+
+static void adc_record_sample(void)
+{
+  const device_state_t *s = device_state();
+  if (!s->adc_valid || s->adc_sample_at == adc_last_recorded_at) return;
+  adc_last_recorded_at = s->adc_sample_at;
+  adc_history[adc_hist_head] = s->adc_mv;
+  adc_hist_head = (adc_hist_head + 1U) % ADC_HISTORY_LEN;
+  if (adc_hist_count < ADC_HISTORY_LEN) ++adc_hist_count;
+}
+
+static void user_adc_input(ui_event_t event)
+{
+  if (event == UI_ENTER)
+  {
+    if (device_execute(DEVICE_ADC_READ))
+    {
+      adc_record_sample();
+      char msg[28];
+      snprintf(msg, sizeof(msg), "ADC: %u mV", (unsigned)device_state()->adc_mv);
+      astra_push_info_bar(msg, 1000);
+    }
+    else
+    {
+      astra_push_pop_up("ADC Read Failed", 1100);
+    }
+  }
+}
+
+static void user_adc_init(void)
+{
+  active_user_input = user_adc_input;
+  adc_record_sample();
+}
+
+static void user_adc_loop(void)
+{
+  adc_record_sample();
+  const device_state_t *s = device_state();
+  char buf[28];
+
+  draw_page_header("ADC PA2", ASTRA_TONE_MINT);
+  if (s->adc_valid)
+  {
+    astra_driver_set_accent(MARGIN, 29, 118, 22, ASTRA_TONE_BLUE);
+    astra_set_font(u8g2_font_9x15B_mr);
+    snprintf(buf, sizeof(buf), "%u mV", (unsigned)s->adc_mv);
+    oled_draw_str(MARGIN, 46, buf);
+
+    astra_set_font(u8g2_font_8x13_mr);
+    snprintf(buf, sizeof(buf), "Raw %u/4095", (unsigned)s->adc_raw);
+    draw_right_str(LCD_WIDTH - MARGIN, 45, buf);
+
+    /* Voltage progress bar (0..3300 mV) */
+    const int16_t bar_w = LCD_WIDTH - 2 * MARGIN;
+    int16_t fill = (int16_t)((uint32_t)(bar_w - 4) * s->adc_mv / 3300U);
+    if (fill > bar_w - 4) fill = (int16_t)(bar_w - 4);
+    astra_driver_set_accent(MARGIN, 53, bar_w, 12, ASTRA_TONE_MINT);
+    oled_draw_R_frame(MARGIN, 53, bar_w, 12, 2);
+    if (fill > 0) oled_draw_box(MARGIN + 2, 55, fill, 8);
+
+    /* Mini trend chart */
+    const int16_t gx = MARGIN;
+    const int16_t gy = 70;
+    const int16_t gw = LCD_WIDTH - 2 * MARGIN;
+    const int16_t gh = 42;
+    astra_driver_set_accent(gx, gy, gw, gh, ASTRA_TONE_BLUE);
+    oled_draw_frame(gx, gy, gw, gh);
+    oled_draw_H_dotted_line((int16_t)(gx + 2), (int16_t)(gy + gh / 2), (int16_t)(gw - 4));
+
+    if (adc_hist_count > 1U)
+    {
+      const unsigned start_idx = (adc_hist_count < ADC_HISTORY_LEN) ? 0U : adc_hist_head;
+      int16_t prev_x = 0;
+      int16_t prev_y = 0;
+      for (unsigned i = 0; i < adc_hist_count; ++i)
+      {
+        const uint16_t mv = adc_history[(start_idx + i) % ADC_HISTORY_LEN];
+        const int16_t px = (int16_t)(gx + 3 + (int16_t)(i * (unsigned)(gw - 6) / (ADC_HISTORY_LEN - 1U)));
+        int16_t py = (int16_t)(gy + gh - 3 - (int16_t)((uint32_t)mv * (unsigned)(gh - 6) / 3300U));
+        if (py < gy + 2) py = (int16_t)(gy + 2);
+        if (py > gy + gh - 3) py = (int16_t)(gy + gh - 3);
+        if (i > 0U) oled_draw_line(prev_x, prev_y, px, py);
+        prev_x = px;
+        prev_y = py;
+      }
+    }
+  }
+  else
+  {
+    draw_status_row(60, "ADC Status", "Unavailable", ASTRA_TONE_AMBER);
+  }
+  draw_page_footer("Dial: Sample", "USER: Back");
+}
+
+static void user_clear_input(void)
+{
+  active_user_input = NULL;
+}
+
+/* UART Traffic User Page */
+static void user_uart_input(ui_event_t event)
+{
+  if (event == UI_ENTER && !uart_ports[active_uart_port].monitor)
+  {
+    uart_send_test(active_uart_port);
+  }
+}
+
+static void user_uart_init_port(unsigned port)
+{
+  active_uart_port = port;
+  active_user_input = user_uart_input;
+}
+
+static void user_u0_init(void) { user_uart_init_port(0); }
+static void user_u1_init(void) { user_uart_init_port(1); }
+static void user_u2_init(void) { user_uart_init_port(2); }
+static void user_u3_init(void) { user_uart_init_port(3); }
+
+static void user_uart_loop(void)
+{
+  const uart_port_info_t *info = &uart_ports[active_uart_port];
+  const uart_port_status_t u = uart_debug_status(active_uart_port);
+  char title[24];
+  char val[24];
+
+  snprintf(title, sizeof(title), "%s %s", info->name, info->monitor ? "DBG" : "I/O");
+  draw_page_header(title, ASTRA_TONE_BLUE);
+
+  snprintf(val, sizeof(val), "TX %s  RX %s", info->tx_pin, info->rx_pin);
+  draw_status_row(40, "Pins", val, ASTRA_TONE_SLATE);
+
+  snprintf(val, sizeof(val), "%lu %s", (unsigned long)u.baud, uart_formats[u.format]);
+  draw_status_row(56, info->monitor ? "Read only" : (u.enabled ? "Active" : "Disabled"),
+                  val, (info->monitor || u.enabled) ? ASTRA_TONE_MINT : ASTRA_TONE_AMBER);
+
+  snprintf(val, sizeof(val), "%lu", (unsigned long)u.rx_bytes);
+  draw_status_row(72, "RX bytes", val, ASTRA_TONE_NEUTRAL);
+
+  snprintf(val, sizeof(val), "%lu", (unsigned long)u.tx_bytes);
+  draw_status_row(88, "TX bytes", val, ASTRA_TONE_NEUTRAL);
+
+  if (u.has_rx)
+    snprintf(val, sizeof(val), "0x%02X err:%lu", (unsigned)u.last_rx, (unsigned long)u.rx_errors);
+  else
+    snprintf(val, sizeof(val), "--   err:%lu", (unsigned long)u.rx_errors);
+  draw_status_row(104, "Last RX", val, u.rx_errors ? ASTRA_TONE_ROSE : ASTRA_TONE_NEUTRAL);
+
+  draw_page_footer(info->monitor ? "Monitor Only" : "Dial: Send TX", "USER: Back");
+}
+
+/* Display Pattern Test User Page */
+static const char *const display_mode_names[] = {
+  "Solid Red", "Solid Green", "Solid Blue", "Solid White", "Solid Black", "15-Step Gray", "Pixel Grid"
+};
+enum { DISPLAY_MODE_COUNT = 7 };
+
+static void user_display_input(ui_event_t event)
+{
+  if (event == UI_NEXT || event == UI_ENTER)
+    display_test_mode = (display_test_mode + 1U) % DISPLAY_MODE_COUNT;
+  else if (event == UI_PREVIOUS)
+    display_test_mode = (display_test_mode + DISPLAY_MODE_COUNT - 1U) % DISPLAY_MODE_COUNT;
+  else
+    return;
+  astra_push_info_bar(display_mode_names[display_test_mode], 900);
+}
+
+static void user_display_init(void)
+{
+  display_test_mode = 0U;
+  active_user_input = user_display_input;
+  astra_push_info_bar(display_mode_names[display_test_mode], 900);
+}
+
+static void user_display_loop(void)
+{
+  draw_page_header(display_mode_names[display_test_mode], ASTRA_TONE_ROSE);
+  const int16_t top = HEADER_LINE + 4;
+  const int16_t height = FOOTER_LINE - top - 2;
+
+  oled_set_draw_color(1);
+  switch (display_test_mode)
+  {
+    case 0:
+      astra_driver_set_accent(0, top, LCD_WIDTH, height, ASTRA_TONE_TEST_RED);
+      oled_draw_box(0, top, LCD_WIDTH, height);
+      break;
+    case 1:
+      astra_driver_set_accent(0, top, LCD_WIDTH, height, ASTRA_TONE_TEST_GREEN);
+      oled_draw_box(0, top, LCD_WIDTH, height);
+      break;
+    case 2:
+      astra_driver_set_accent(0, top, LCD_WIDTH, height, ASTRA_TONE_TEST_BLUE);
+      oled_draw_box(0, top, LCD_WIDTH, height);
+      break;
+    case 3:
+      astra_driver_set_accent(0, top, LCD_WIDTH, height, ASTRA_TONE_TEST_WHITE);
+      oled_draw_box(0, top, LCD_WIDTH, height);
+      break;
+    case 4:
+      astra_driver_set_accent(0, top, LCD_WIDTH, height, ASTRA_TONE_GRAY_BASE);
+      oled_draw_box(0, top, LCD_WIDTH, height);
+      break;
+    case 5:
+    {
+      const int16_t cols = LCD_WIDTH / ASTRA_TONE_GRAY_COUNT;
+      for (unsigned i = 0; i < ASTRA_TONE_GRAY_COUNT; ++i)
+      {
+        const int16_t x = (int16_t)(i * (unsigned)cols);
+        astra_driver_set_accent(x, 42, cols, 48, (astra_tone_t)(ASTRA_TONE_GRAY_BASE + i));
+        oled_draw_box(x, 42, cols, 48);
+      }
+      astra_set_font(u8g2_font_8x13_mr);
+      oled_draw_str(MARGIN, 108, "BLACK");
+      draw_right_str(LCD_WIDTH - MARGIN, 108, "WHITE");
+      break;
+    }
+    default:
+      oled_draw_frame(0, top, LCD_WIDTH, height);
+      for (int16_t x = 16; x < LCD_WIDTH; x += 16) oled_draw_V_line(x, top, height);
+      for (int16_t y = (int16_t)(top + 16); y < top + height; y += 16) oled_draw_H_line(0, y, LCD_WIDTH);
+      break;
+  }
+  draw_page_footer("Turn: Mode", "USER: Back");
+}
+
+/* Full-Screen & Interlaced FPS Benchmark User Pages */
+static void bench_start(bool interlaced)
+{
+  benchmark_phase = false;
+  benchmark_field_odd = false;
+  benchmark_full = !interlaced;
+  benchmark_interlaced = interlaced;
+  fps_since = HAL_GetTick();
+  updated_frames = 0U;
+  current_fps = 0U;
+  active_user_input = NULL;
+}
+
+static void user_fps_init(void)    { bench_start(false); }
+static void user_fields_init(void) { bench_start(true); }
+
+static void user_bench_exit(void)
+{
+  benchmark_full = false;
+  benchmark_interlaced = false;
+  flushing = false;
+  displayed_valid = false;
+}
+
+static void user_bench_loop(void)
+{
+  if (!interlaced_active() || !benchmark_field_odd)
+    benchmark_phase = !benchmark_phase;
+
+  astra_driver_set_accent(0, 0, LCD_WIDTH, LCD_HEIGHT, benchmark_phase ? ASTRA_TONE_BENCH_A : ASTRA_TONE_BENCH_B);
+  oled_set_draw_color(1);
+  oled_draw_box(0, 0, LCD_WIDTH, LCD_HEIGHT);
+  oled_set_draw_color(2);
+  astra_set_font(u8g2_font_9x15B_mr);
+  oled_draw_str(MARGIN, 26, benchmark_interlaced ? "INTERLACED 48MHz" : "FULL SCREEN 48MHz");
+
+  char buf[24];
+  snprintf(buf, sizeof(buf), benchmark_interlaced ? "%u FIELDS/s" : "%u FPS", current_fps);
+  oled_draw_str(MARGIN, 58, buf);
+  if (benchmark_interlaced)
+  {
+    snprintf(buf, sizeof(buf), "%u FRAMES/s", current_fps / 2U);
+    oled_draw_str(MARGIN, 84, buf);
+  }
+  astra_set_font(u8g2_font_8x13_mr);
+  oled_draw_str(MARGIN, 126, "USER / Long Press: Back");
+  oled_set_draw_color(1);
+}
+
+/* Input & Curtain Showcase User Page */
+static void user_input_demo_key(ui_event_t event)
+{
+  if (event == UI_NEXT)
+  {
+    ++input_cnt_next;
+  }
+  else if (event == UI_PREVIOUS)
+  {
+    ++input_cnt_prev;
+  }
+  else if (event == UI_ENTER)
+  {
+    ++input_cnt_press;
+    char msg[28];
+    snprintf(msg, sizeof(msg), "Pressed #%lu!", (unsigned long)input_cnt_press);
+    astra_push_pop_up(msg, 1000);
+  }
+}
+
+static void user_input_demo_init(void)
+{
+  input_cnt_next = 0U;
+  input_cnt_prev = 0U;
+  input_cnt_press = 0U;
+  active_user_input = user_input_demo_key;
+  astra_push_info_bar("Turn or Click Dial", 1200);
+}
+
+static void user_input_demo_loop(void)
+{
+  char val[16];
+  draw_page_header("INPUT & POPUP", ASTRA_TONE_AMBER);
+  snprintf(val, sizeof(val), "%lu", (unsigned long)input_cnt_next);
+  draw_status_row(48, "Encoder Next", val, ASTRA_TONE_BLUE);
+  snprintf(val, sizeof(val), "%lu", (unsigned long)input_cnt_prev);
+  draw_status_row(70, "Encoder Prev", val, ASTRA_TONE_AMBER);
+  snprintf(val, sizeof(val), "%lu", (unsigned long)input_cnt_press);
+  draw_status_row(92, "Dial Press", val, ASTRA_TONE_MINT);
+  draw_page_footer("Dial: Pop-Up", "USER: Back");
+}
+
+/* System Info User Page */
+static void user_system_init(void)
+{
+  active_user_input = NULL;
+}
+
+static void user_system_loop(void)
+{
+  char val[24];
+  draw_page_header("SYSTEM", ASTRA_TONE_AMBER);
+  snprintf(val, sizeof(val), "%lu MHz", (unsigned long)(SystemCoreClock / 1000000U));
+  draw_status_row(41, "CPU", val, ASTRA_TONE_NEUTRAL);
+  snprintf(val, sizeof(val), "%lu s", (unsigned long)(HAL_GetTick() / 1000U));
+  draw_status_row(57, "Uptime", val, ASTRA_TONE_NEUTRAL);
+  const uint32_t errs = console_rx_errors();
+  snprintf(val, sizeof(val), "%lu", (unsigned long)errs);
+  draw_status_row(73, "UART errors", val, errs == 0U ? ASTRA_TONE_MINT : ASTRA_TONE_ROSE);
+  draw_status_row(89, "SPI Flash", "Pending IC", ASTRA_TONE_AMBER);
+  draw_status_row(105, "SPI1 TFT", "48 MHz", ASTRA_TONE_BLUE);
+  draw_page_footer("Astra UI Lite", "USER: Back");
+}
+
+/* ---------- Standby Dashboard (when in_astra == false) ---------- */
+
+static void draw_standby_dashboard(void)
+{
+  const device_state_t *s = device_state();
+  char val[24];
+  draw_page_header("STM32C542", ASTRA_TONE_BLUE);
+  snprintf(val, sizeof(val), "%lu MHz", (unsigned long)(SystemCoreClock / 1000000U));
+  draw_status_row(41, "CPU", val, ASTRA_TONE_BLUE);
+  if (s->adc_valid)
+    snprintf(val, sizeof(val), "%u mV", (unsigned)s->adc_mv);
+  else
+    snprintf(val, sizeof(val), "--");
+  draw_status_row(57, "ADC PA2", val, ASTRA_TONE_MINT);
+  snprintf(val, sizeof(val), "%s %u%%", s->pwm_on ? "ON" : "OFF", (unsigned)s->pwm_duty);
+  draw_status_row(73, "PWM PC15", val, s->pwm_on ? ASTRA_TONE_MINT : ASTRA_TONE_SLATE);
+  snprintf(val, sizeof(val), "%s %u%%", device_rgb_name(s->rgb_index), (unsigned)s->rgb_brightness);
+  draw_status_row(89, "RGB LED", val, ASTRA_TONE_AMBER);
+  snprintf(val, sizeof(val), "%lu s", (unsigned long)(HAL_GetTick() / 1000U));
+  draw_status_row(105, "Uptime", val, ASTRA_TONE_NEUTRAL);
+  draw_page_footer("Dial: Open Menu", "Standby");
+}
+
+/* ---------- Menu Tree Construction ---------- */
+
+static void add_uart_submenu(astra_list_item_t *parent, unsigned port,
+                             void (*sync_fn)(void), void (*en_fn)(void),
+                             void (*baud_fn)(void), void (*fmt_fn)(void),
+                             void (*tx_fn)(void), void (*traffic_init)(void))
+{
+  astra_list_item_t *sub = astra_new_list_item(uart_ports[port].name, list_icon);
+  astra_item_set_tone(sub, ASTRA_TONE_BLUE);
+  astra_item_set_badge(sub, badge_uart_state[port]);
+  astra_push_item_to_list(parent, sub);
+
+  astra_list_item_t *en = astra_new_switch_item("Enabled", &ui_uart_en[port], sync_fn, en_fn, power_icon);
+  astra_item_set_tone(en, ASTRA_TONE_BLUE);
+  astra_push_item_to_list(sub, en);
+
+  astra_list_item_t *baud = astra_new_button_item("Baud Rate", baud_fn, slider_icon);
+  astra_item_set_tone(baud, ASTRA_TONE_BLUE);
+  astra_item_set_badge(baud, badge_uart_baud[port]);
+  astra_push_item_to_list(sub, baud);
+
+  astra_list_item_t *fmt = astra_new_button_item("Format", fmt_fn, flag_icon);
+  astra_item_set_tone(fmt, ASTRA_TONE_BLUE);
+  astra_item_set_badge(fmt, badge_uart_fmt[port]);
+  astra_push_item_to_list(sub, fmt);
+
+  astra_list_item_t *tx = astra_new_button_item("Send Test", tx_fn, plus_icon);
+  astra_item_set_tone(tx, ASTRA_TONE_BLUE);
+  astra_push_item_to_list(sub, tx);
+
+  astra_list_item_t *tr = astra_new_user_item("Traffic", traffic_init, user_uart_loop, user_clear_input, user_icon);
+  astra_item_set_tone(tr, ASTRA_TONE_BLUE);
+  astra_push_item_to_list(sub, tr);
+}
+
+static void build_menu_tree(void)
+{
+  astra_list_item_t *root = astra_get_root_list();
+
+  /* 1. Peripherals */
+  astra_list_item_t *periph = astra_new_list_item("Peripherals", switch_icon);
+  astra_item_set_tone(periph, ASTRA_TONE_MINT);
+  astra_push_item_to_list(root, periph);
+  {
+    astra_list_item_t *adc = astra_new_user_item("ADC PA2", user_adc_init, user_adc_loop, user_clear_input, user_icon);
+    astra_item_set_tone(adc, ASTRA_TONE_MINT);
+    astra_item_set_badge(adc, badge_adc);
+    astra_push_item_to_list(periph, adc);
+
+    astra_list_item_t *pwm_sw = astra_new_switch_item("PWM Output", &ui_pwm_on, cb_pwm_sync, cb_pwm_toggle, power_icon);
+    astra_item_set_tone(pwm_sw, ASTRA_TONE_MINT);
+    astra_push_item_to_list(periph, pwm_sw);
+
+    astra_list_item_t *pwm_duty = astra_new_slider_item("PWM Duty %", &ui_pwm_duty, 5, 0, 100,
+                                                        cb_pwm_duty_sync, cb_pwm_duty_confirm, slider_icon);
+    astra_slider_set_change_callback(pwm_duty, cb_pwm_duty_change);
+    astra_item_set_tone(pwm_duty, ASTRA_TONE_MINT);
+    astra_push_item_to_list(periph, pwm_duty);
+
+    astra_list_item_t *beep = astra_new_button_item("Play Beep", cb_beep_play, plus_icon);
+    astra_item_set_tone(beep, ASTRA_TONE_MINT);
+    astra_push_item_to_list(periph, beep);
+
+    astra_list_item_t *tone = astra_new_button_item("Buzzer Tone", cb_buzzer_tone_cycle, flag_icon);
+    astra_item_set_tone(tone, ASTRA_TONE_MINT);
+    astra_item_set_badge(tone, badge_tone);
+    astra_push_item_to_list(periph, tone);
+
+    astra_list_item_t *vol = astra_new_slider_item("Buzzer Vol %", &ui_buzzer_volume, 5, 0, 100,
+                                                   cb_buzzer_vol_sync, cb_buzzer_vol_confirm, slider_icon);
+    astra_slider_set_change_callback(vol, cb_buzzer_vol_change);
+    astra_item_set_tone(vol, ASTRA_TONE_MINT);
+    astra_push_item_to_list(periph, vol);
+
+    astra_list_item_t *rgb = astra_new_button_item("RGB Color", cb_rgb_cycle, flag_icon);
+    astra_item_set_tone(rgb, ASTRA_TONE_MINT);
+    astra_item_set_badge(rgb, badge_rgb);
+    astra_push_item_to_list(periph, rgb);
+
+    astra_list_item_t *rgb_b = astra_new_slider_item("RGB Bright %", &ui_rgb_brightness, 5, 0, 100,
+                                                     cb_rgb_bright_sync, cb_rgb_bright_confirm, slider_icon);
+    astra_slider_set_change_callback(rgb_b, cb_rgb_bright_change);
+    astra_item_set_tone(rgb_b, ASTRA_TONE_MINT);
+    astra_push_item_to_list(periph, rgb_b);
+  }
+
+  /* 2. UART Ports */
+  astra_list_item_t *uarts = astra_new_list_item("UART Ports", list_icon);
+  astra_item_set_tone(uarts, ASTRA_TONE_BLUE);
+  astra_push_item_to_list(root, uarts);
+  {
+    add_uart_submenu(uarts, 0, cb_u0_sync, cb_u0_en, cb_u0_baud, cb_u0_fmt, cb_u0_tx, user_u0_init);
+
+    astra_list_item_t *u2 = astra_new_user_item("USART2 DBG", user_u1_init, user_uart_loop, user_clear_input, user_icon);
+    astra_item_set_tone(u2, ASTRA_TONE_BLUE);
+    astra_item_set_badge(u2, badge_uart_state[1]);
+    astra_push_item_to_list(uarts, u2);
+
+    add_uart_submenu(uarts, 2, cb_u2_sync, cb_u2_en, cb_u2_baud, cb_u2_fmt, cb_u2_tx, user_u2_init);
+    add_uart_submenu(uarts, 3, cb_u3_sync, cb_u3_en, cb_u3_baud, cb_u3_fmt, cb_u3_tx, user_u3_init);
+  }
+
+  /* 3. TFT & Bench */
+  astra_list_item_t *tft = astra_new_list_item("TFT & Bench", flag_icon);
+  astra_item_set_tone(tft, ASTRA_TONE_ROSE);
+  astra_push_item_to_list(root, tft);
+  {
+    astra_list_item_t *pat = astra_new_button_item("Color Pattern", cb_tft_pattern, flag_icon);
+    astra_item_set_tone(pat, ASTRA_TONE_ROSE);
+    astra_push_item_to_list(tft, pat);
+
+    astra_list_item_t *disp = astra_new_user_item("Display Test", user_display_init, user_display_loop, user_clear_input, user_icon);
+    astra_item_set_tone(disp, ASTRA_TONE_ROSE);
+    astra_push_item_to_list(tft, disp);
+
+    astra_list_item_t *fps = astra_new_user_item("Full FPS", user_fps_init, user_bench_loop, user_bench_exit, user_icon);
+    astra_item_set_tone(fps, ASTRA_TONE_ROSE);
+    astra_push_item_to_list(tft, fps);
+
+    astra_list_item_t *flds = astra_new_user_item("Interlaced", user_fields_init, user_bench_loop, user_bench_exit, user_icon);
+    astra_item_set_tone(flds, ASTRA_TONE_ROSE);
+    astra_push_item_to_list(tft, flds);
+  }
+
+  /* 4. Widget Demo (Astra Lite Popups, Info Bar, Switch, Slider, Curtain) */
+  astra_list_item_t *demo = astra_new_list_item("Widget Demo", plus_icon);
+  astra_item_set_tone(demo, ASTRA_TONE_AMBER);
+  astra_push_item_to_list(root, demo);
+  {
+    astra_list_item_t *ib = astra_new_button_item("Push Info Bar", cb_demo_info_bar, flag_icon);
+    astra_item_set_tone(ib, ASTRA_TONE_MINT);
+    astra_push_item_to_list(demo, ib);
+
+    astra_list_item_t *pu = astra_new_button_item("Push Pop-Up", cb_demo_popup, plus_icon);
+    astra_item_set_tone(pu, ASTRA_TONE_AMBER);
+    astra_push_item_to_list(demo, pu);
+
+    astra_list_item_t *sw = astra_new_switch_item("Demo Switch", &demo_switch_val, NULL, cb_demo_switch, switch_icon);
+    astra_item_set_tone(sw, ASTRA_TONE_MINT);
+    astra_push_item_to_list(demo, sw);
+
+    astra_list_item_t *sl = astra_new_slider_item("Demo Slider", &demo_slider_val, 10, 0, 100,
+                                                  NULL, cb_demo_slider_confirm, slider_icon);
+    astra_item_set_tone(sl, ASTRA_TONE_AMBER);
+    astra_push_item_to_list(demo, sl);
+
+    astra_list_item_t *ct = astra_new_user_item("Input & Curtain", user_input_demo_init, user_input_demo_loop, user_clear_input, user_icon);
+    astra_item_set_tone(ct, ASTRA_TONE_ROSE);
+    astra_push_item_to_list(demo, ct);
+  }
+
+  /* 5. System Info */
+  astra_list_item_t *sys = astra_new_user_item("System Info", user_system_init, user_system_loop, user_clear_input, user_icon);
+  astra_item_set_tone(sys, ASTRA_TONE_AMBER);
+  astra_push_item_to_list(root, sys);
+
+  /* 6. Standby Dashboard */
+  astra_list_item_t *stby = astra_new_button_item("Standby View", cb_enter_standby, power_icon);
+  astra_item_set_tone(stby, ASTRA_TONE_SLATE);
+  astra_push_item_to_list(root, stby);
+}
+
+/* ---------- Public C Interface (app/ui.h) ---------- */
+
+void ui_init(void)
+{
+  init_palette();
+  astra_ui_driver_init();
+  refresh_dynamic_badges();
+  build_menu_tree();
+  astra_init_core();
+
+  /* Boot directly into Astra UI Lite with smooth entrance fan-out & welcome Info Bar. */
+  in_astra = false;
+  ad_astra();
+
+  fps_since = HAL_GetTick();
+  last_render = fps_since;
+  started = true;
+}
+
+void ui_input(ui_event_t event)
+{
+  if (!started) return;
+  input_pending = true;
+
+  if (!in_astra)
+  {
+    if (event == UI_ENTER) ad_astra();
+    return;
+  }
+
+  if (astra_is_in_user_item())
+  {
+    if (event == UI_BACK)
+    {
+      if (benchmark_interlaced)
+      {
+        benchmark_interlaced = false;
+        flushing = false;
+        displayed_valid = false;
+      }
+      astra_selector_exit_current_item();
+    }
+    else if (active_user_input != NULL && astra_exit_animation_finished)
+    {
+      active_user_input(event);
+    }
+    return;
+  }
+
+  switch (event)
+  {
+    case UI_NEXT:     astra_selector_go_next_item(); break;
+    case UI_PREVIOUS: astra_selector_go_prev_item(); break;
+    case UI_ENTER:    astra_selector_jump_to_selected_item(); break;
+    case UI_BACK:     astra_selector_exit_current_item(); break;
+  }
+}
+
+void ui_poll(uint32_t now, bool display_available)
+{
+  const uint32_t meter_elapsed = now - fps_since;
+  if (meter_elapsed >= 1000U)
+  {
+    current_fps = (updated_frames * 1000U + meter_elapsed / 2U) / meter_elapsed;
+    updated_frames = 0U;
+    fps_since = now;
+  }
+
+  if (!started || !display_available)
+  {
+    displayed_valid = false;
+    flushing = false;
+    return;
+  }
+
+  if (flushing)
+  {
+    flush_strip();
+    return;
+  }
+
+  const uint32_t elapsed = now - last_render;
+  const bool in_benchmark = (benchmark_full || benchmark_interlaced) && astra_exit_animation_finished;
+  const bool animating = astra_is_animating();
+  const bool need_live = !in_astra || astra_is_in_user_item();
+
+  if (!in_benchmark)
+  {
+    const bool redraw_input = input_pending && elapsed >= INPUT_RENDER_MIN_MS;
+    if (!redraw_input)
+    {
+      if (animating)
+      {
+        if (elapsed < RENDER_INTERVAL_MS) return;
+      }
+      else if (need_live)
+      {
+        if (elapsed < LIVE_REFRESH_MS) return;
+      }
+      else
+      {
+        if (elapsed < LIVE_REFRESH_MS) return;
+      }
+    }
+  }
+
+  astra_set_frame_dt(elapsed);
+  last_render = now;
+  input_pending = false;
+
+  refresh_dynamic_badges();
+  oled_clear_buffer();
+
+  if (in_astra)
+    astra_ui_main_core();
+  else
+    draw_standby_dashboard();
+
+  if (!in_benchmark)
+    astra_ui_widget_core();
+
+  start_flush();
+}

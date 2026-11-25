@@ -16,7 +16,6 @@ include(cmake/files.cmake)
 include(cmake/flags.cmake)
 include(cmake/components.cmake)
 
-# Stubs to be able to add compiler flag overrides, e.g. -Os
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
   tft_test.c
   tft_test.h
@@ -29,17 +28,15 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 include(cmake/astra-sources.cmake)
 
 target_sources(${PROJECT_NAME} PRIVATE
-  app/console.c app/device.c app/uart_debug.c app/ui.cpp app/ui_lab.cpp app/ui_fonts.c
+  app/console.c app/device.c app/uart_debug.c app/ui.c app/ui_fonts.c
   third_party/embedded_cli/embedded_cli.c
   ${ASTRA_SOURCES}
 )
 target_include_directories(${PROJECT_NAME} PRIVATE app)
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
-  third_party/astra third_party/astra/u8g2 third_party/embedded_cli
+  third_party/astra_lite third_party/u8g2 third_party/embedded_cli
 )
-target_compile_options(${PROJECT_NAME} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17>)
-set_source_files_properties(${ASTRA_SOURCES} app/ui_lab.cpp PROPERTIES COMPILE_OPTIONS "-Os")
-set_source_files_properties(app/ui.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+set_source_files_properties(${ASTRA_SOURCES} app/ui.c PROPERTIES COMPILE_OPTIONS "-O2")
 
 target_include_directories(${CMAKE_PROJECT_NAME} PUBLIC
   # Add additional include directories here
