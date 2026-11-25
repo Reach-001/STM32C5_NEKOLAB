@@ -18,7 +18,8 @@
 /* Entry Point */
 ENTRY(Reset_Handler)
 
-HEAP_SIZE = 0x3000;
+/* Zero-heap UI via static pools; keep minimal heap for safety. */
+HEAP_SIZE = 0x400;
 STACK_SIZE = 0x1000;
 
 

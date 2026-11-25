@@ -7,13 +7,12 @@
 #include <string.h>
 
 /*
- * Persistent settings stored in the final 8 KiB page of Bank 2 (Page 15):
- *   0x0803E000 .. 0x0803FFFF
- * Reserved out of ROM in stm32c542xc_flash.ld so firmware growth and Bank 1
- * reflashing never touch user parameters.
+ * Non-blocking Read-While-Write (RWW) persistent settings in Bank 2 Page 15:
+ *   0x0803E000 .. 0x0803FFFF (8 KiB)
  *
- * Uses 32-byte (2 x 128-bit quad-word) append-only slots (256 slots per erase
- * cycle) with magic, version, sequence counter, and CRC32 integrity check.
+ * Because firmware executes from Bank 1, erasing/programming Bank 2 runs in
+ * hardware without stalling Bank 1 fetches. settings_poll() advances the state
+ * machine without busy-waiting on BSY.
  */
 enum {
   SETTINGS_FLASH_ADDR = 0x0803E000UL,
@@ -22,7 +21,7 @@ enum {
   SETTINGS_PAGE_INDEX = 15U,
   SETTINGS_MAGIC      = 0x43355354UL, /* "C5ST" */
   SETTINGS_VERSION    = 1U,
-  SETTINGS_TIMEOUT_MS = 100U,
+  SETTINGS_TIMEOUT_MS = 200U,
 };
 
 typedef struct __attribute__((aligned(4)))
@@ -51,8 +50,23 @@ enum {
   SETTINGS_SLOT_COUNT = SETTINGS_PAGE_SIZE / sizeof(settings_record_t),
 };
 
+typedef enum {
+  NVM_IDLE = 0,
+  NVM_ERASING,
+  NVM_PROG_QW0_WAIT,
+  NVM_PROG_QW1_WAIT,
+} nvm_phase_t;
+
 static uint16_t latest_seq;
 static int latest_slot = -1;
+
+static nvm_phase_t phase = NVM_IDLE;
+static bool erase_only;
+static bool re_save_pending;
+static app_settings_t queued_settings;
+static settings_record_t active_rec;
+static unsigned active_slot;
+static uint32_t op_started_at;
 
 static uint32_t calc_crc32(const void *data, size_t len)
 {
@@ -124,74 +138,81 @@ static void unpack_record(const settings_record_t *rec, app_settings_t *out)
   memcpy(out->uart_packed, rec->uart_packed, sizeof(out->uart_packed));
 }
 
-static bool flash_wait_done(void)
+static void flash_abort_cleanup(void)
 {
-  const uint32_t start = HAL_GetTick();
-  while (LL_FLASH_IsActiveFlag(FLASH, LL_FLASH_FLAG_STATUS_ALL) != 0U)
-  {
-    if (HAL_GetTick() - start > SETTINGS_TIMEOUT_MS) return false;
-  }
-  const uint32_t err = LL_FLASH_ReadFlag(FLASH, LL_FLASH_FLAG_ERRORS_ALL);
-  if (err != 0U)
-  {
-    LL_FLASH_ClearFlag(FLASH, LL_FLASH_FLAG_ERRORS_ALL);
-    return false;
-  }
-  if (LL_FLASH_IsActiveFlag_EOP(FLASH) != 0U)
-    LL_FLASH_ClearFlag_EOP(FLASH);
-  return true;
+  LL_FLASH_DisableProgramming(FLASH);
+  LL_FLASH_DisablePageErase(FLASH);
+  LL_FLASH_ClearFlag(FLASH, LL_FLASH_FLAG_ERRORS_ALL | LL_FLASH_FLAG_EOP);
+  (void)HAL_FLASH_ITF_Lock(HAL_FLASH);
+  phase = NVM_IDLE;
+  erase_only = false;
 }
 
-static bool erase_settings_page(void)
+static void start_quadword_write(unsigned slot, unsigned qw)
 {
+  const uint32_t *src = (const uint32_t *)&active_rec;
+  const uint32_t addr = SETTINGS_FLASH_ADDR + slot * sizeof(settings_record_t) + qw * 16U;
+  volatile uint32_t *dst = (volatile uint32_t *)addr;
+  const uint32_t primask = __get_PRIMASK();
+  __disable_irq();
+  dst[0] = src[qw * 4U + 0U];
+  dst[1] = src[qw * 4U + 1U];
+  dst[2] = src[qw * 4U + 2U];
+  dst[3] = src[qw * 4U + 3U];
+  __DSB();
+  __set_PRIMASK(primask);
+  op_started_at = HAL_GetTick();
+}
+
+static bool begin_save_op(const app_settings_t *in)
+{
+  /* Skip writing if identical to the latest stored record. */
+  if (latest_slot >= 0)
+  {
+    settings_record_t existing;
+    read_slot((unsigned)latest_slot, &existing);
+    if (record_valid(&existing))
+    {
+      app_settings_t cur;
+      unpack_record(&existing, &cur);
+      if (memcmp(&cur, in, sizeof(cur)) == 0) return true;
+    }
+  }
+
+  int target = -1;
+  for (unsigned slot = (latest_slot >= 0 ? (unsigned)(latest_slot + 1) : 0U); slot < SETTINGS_SLOT_COUNT; ++slot)
+  {
+    if (slot_is_erased(slot))
+    {
+      target = (int)slot;
+      break;
+    }
+  }
+
+  uint16_t next_seq = (uint16_t)(latest_seq + 1U);
+  if (next_seq == 0U) next_seq = 1U;
+  pack_record(in, next_seq, &active_rec);
+
   if (HAL_FLASH_ITF_Unlock(HAL_FLASH) != HAL_OK) return false;
   LL_FLASH_ClearFlag(FLASH, LL_FLASH_FLAG_ERRORS_ALL | LL_FLASH_FLAG_EOP);
 
-  bool ok = flash_wait_done();
-  if (ok)
+  if (target < 0)
   {
+    active_slot = 0U;
+    erase_only = false;
     LL_FLASH_StartErasePage(FLASH, SETTINGS_BANK, LL_FLASH_ERASE_USER_AREA, SETTINGS_PAGE_INDEX);
     __DSB();
-    ok = flash_wait_done();
-    LL_FLASH_DisablePageErase(FLASH);
+    op_started_at = HAL_GetTick();
+    phase = NVM_ERASING;
   }
-  (void)HAL_FLASH_ITF_Lock(HAL_FLASH);
-  if (ok) latest_slot = -1;
-  return ok;
-}
-
-static bool program_slot(unsigned slot, const settings_record_t *rec)
-{
-  if (HAL_FLASH_ITF_Unlock(HAL_FLASH) != HAL_OK) return false;
-  LL_FLASH_ClearFlag(FLASH, LL_FLASH_FLAG_ERRORS_ALL | LL_FLASH_FLAG_EOP);
-
-  bool ok = flash_wait_done();
-  if (ok)
+  else
   {
-    const uint32_t *src = (const uint32_t *)rec;
-    uint32_t addr = SETTINGS_FLASH_ADDR + slot * sizeof(settings_record_t);
+    active_slot = (unsigned)target;
     LL_FLASH_EnableProgramming(FLASH);
-    for (unsigned qw = 0; qw < sizeof(settings_record_t) / 16U && ok; ++qw)
-    {
-      volatile uint32_t *dst = (volatile uint32_t *)(addr + qw * 16U);
-      const uint32_t primask = __get_PRIMASK();
-      __disable_irq();
-      dst[0] = src[qw * 4U + 0U];
-      dst[1] = src[qw * 4U + 1U];
-      dst[2] = src[qw * 4U + 2U];
-      dst[3] = src[qw * 4U + 3U];
-      __DSB();
-      __set_PRIMASK(primask);
-      ok = flash_wait_done();
-    }
-    LL_FLASH_DisableProgramming(FLASH);
+    start_quadword_write(active_slot, 0U);
+    phase = NVM_PROG_QW0_WAIT;
   }
-  (void)HAL_FLASH_ITF_Lock(HAL_FLASH);
-
-  if (!ok) return false;
-  settings_record_t verify;
-  read_slot(slot, &verify);
-  return memcmp(&verify, rec, sizeof(verify)) == 0;
+  return true;
 }
 
 bool settings_load(app_settings_t *out)
@@ -219,52 +240,97 @@ bool settings_load(app_settings_t *out)
 
 bool settings_save(const app_settings_t *in)
 {
-  /* Skip writing if identical to the latest stored record. */
-  if (latest_slot >= 0)
+  if (phase != NVM_IDLE)
   {
-    settings_record_t existing;
-    read_slot((unsigned)latest_slot, &existing);
-    if (record_valid(&existing))
-    {
-      app_settings_t cur;
-      unpack_record(&existing, &cur);
-      if (memcmp(&cur, in, sizeof(cur)) == 0) return true;
-    }
+    queued_settings = *in;
+    re_save_pending = true;
+    return true;
   }
-
-  /* Find first erased slot. */
-  int target = -1;
-  for (unsigned slot = (latest_slot >= 0 ? (unsigned)(latest_slot + 1) : 0U); slot < SETTINGS_SLOT_COUNT; ++slot)
-  {
-    if (slot_is_erased(slot))
-    {
-      target = (int)slot;
-      break;
-    }
-  }
-
-  if (target < 0)
-  {
-    if (!erase_settings_page()) return false;
-    target = 0;
-  }
-
-  uint16_t next_seq = (uint16_t)(latest_seq + 1U);
-  if (next_seq == 0U) next_seq = 1U;
-
-  settings_record_t rec;
-  pack_record(in, next_seq, &rec);
-  if (!program_slot((unsigned)target, &rec)) return false;
-
-  latest_slot = target;
-  latest_seq = next_seq;
-  return true;
+  return begin_save_op(in);
 }
 
 bool settings_erase(void)
 {
-  latest_seq = 0U;
-  return erase_settings_page();
+  re_save_pending = false;
+  if (phase != NVM_IDLE) return false;
+  if (HAL_FLASH_ITF_Unlock(HAL_FLASH) != HAL_OK) return false;
+  LL_FLASH_ClearFlag(FLASH, LL_FLASH_FLAG_ERRORS_ALL | LL_FLASH_FLAG_EOP);
+  erase_only = true;
+  LL_FLASH_StartErasePage(FLASH, SETTINGS_BANK, LL_FLASH_ERASE_USER_AREA, SETTINGS_PAGE_INDEX);
+  __DSB();
+  op_started_at = HAL_GetTick();
+  phase = NVM_ERASING;
+  return true;
+}
+
+bool settings_busy(void)
+{
+  return phase != NVM_IDLE || re_save_pending;
+}
+
+void settings_poll(uint32_t now)
+{
+  if (phase == NVM_IDLE)
+  {
+    if (re_save_pending)
+    {
+      re_save_pending = false;
+      (void)begin_save_op(&queued_settings);
+    }
+    return;
+  }
+
+  if (LL_FLASH_IsActiveFlag(FLASH, LL_FLASH_FLAG_STATUS_ALL) != 0U)
+  {
+    if (now - op_started_at > SETTINGS_TIMEOUT_MS)
+      flash_abort_cleanup();
+    return;
+  }
+
+  const uint32_t err = LL_FLASH_ReadFlag(FLASH, LL_FLASH_FLAG_ERRORS_ALL);
+  if (err != 0U)
+  {
+    flash_abort_cleanup();
+    return;
+  }
+  if (LL_FLASH_IsActiveFlag_EOP(FLASH) != 0U)
+    LL_FLASH_ClearFlag_EOP(FLASH);
+
+  if (phase == NVM_ERASING)
+  {
+    LL_FLASH_DisablePageErase(FLASH);
+    latest_slot = -1;
+    if (erase_only)
+    {
+      latest_seq = 0U;
+      erase_only = false;
+      (void)HAL_FLASH_ITF_Lock(HAL_FLASH);
+      phase = NVM_IDLE;
+      return;
+    }
+    LL_FLASH_EnableProgramming(FLASH);
+    start_quadword_write(active_slot, 0U);
+    phase = NVM_PROG_QW0_WAIT;
+  }
+  else if (phase == NVM_PROG_QW0_WAIT)
+  {
+    start_quadword_write(active_slot, 1U);
+    phase = NVM_PROG_QW1_WAIT;
+  }
+  else if (phase == NVM_PROG_QW1_WAIT)
+  {
+    LL_FLASH_DisableProgramming(FLASH);
+    (void)HAL_FLASH_ITF_Lock(HAL_FLASH);
+    phase = NVM_IDLE;
+
+    settings_record_t verify;
+    read_slot(active_slot, &verify);
+    if (memcmp(&verify, &active_rec, sizeof(verify)) == 0)
+    {
+      latest_slot = (int)active_slot;
+      latest_seq = active_rec.seq;
+    }
+  }
 }
 
 uint16_t settings_save_count(void)

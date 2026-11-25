@@ -1,6 +1,7 @@
 #include "device.h"
 #include "main.h"
 #include "settings.h"
+#include "stm32c5xx_ll_adc.h"
 #include "stm32c5xx_ll_tim.h"
 #include "tft_measure.h"
 #include "tft_probe.h"
@@ -71,6 +72,12 @@ static unsigned melody_count, melody_index;
 static uint32_t melody_step_at;
 static bool settings_dirty;
 static uint32_t settings_dirty_at;
+static bool rgb_pending;
+static uint32_t rgb_pending_grb;
+static uint32_t rgb_last_tx_cycles;
+static bool rgb_ever_sent;
+static bool adc_converting;
+static uint32_t adc_conv_started_at;
 
 static void apply_pwm(void);
 
@@ -224,16 +231,14 @@ static bool rgb_init(void)
 
 /* The GPIO edge timing must also hold in the otherwise unoptimized debug build. */
 __attribute__((optimize("O2")))
-static void rgb_send(uint32_t grb)
+static void rgb_send_now(uint32_t grb)
 {
-  /* Use 350 and 950 ns pulses in a 1.30 us slot for the XL-1615. */
+  /* Use 350 and 950 ns pulses in a 1.30 us slot for the XL-1615 (~31 us total, zero HAL_Delay). */
   const uint32_t cycles_per_us = SystemCoreClock / 1000000U;
   const uint32_t bit_cycles = cycles_per_us * 130U / 100U;
   const uint32_t zero_cycles = cycles_per_us * 35U / 100U;
   const uint32_t one_cycles = cycles_per_us * 95U / 100U;
 
-  /* DIN stays low for at least the 200 us latch interval between frames. */
-  HAL_Delay(1U);
   const uint32_t primask = __get_PRIMASK();
   __disable_irq();
   uint32_t edge = DWT->CYCCNT;
@@ -246,9 +251,21 @@ static void rgb_send(uint32_t grb)
     while ((uint32_t)(DWT->CYCCNT - edge) < high_cycles) {}
     GPIOE->BSRR = (uint32_t)LED_RGB_PIN << 16U;
   }
+  rgb_last_tx_cycles = DWT->CYCCNT;
+  rgb_ever_sent = true;
   __set_PRIMASK(primask);
 }
 
+static void rgb_poll(void)
+{
+  if (!rgb_pending || !state.rgb_ready) return;
+  /* Enforce >= 250 us latch low interval between frames non-blockingly via DWT. */
+  const uint32_t latch_cycles = (SystemCoreClock / 1000000U) * 250U;
+  if (rgb_ever_sent && (uint32_t)(DWT->CYCCNT - rgb_last_tx_cycles) < latch_cycles)
+    return;
+  rgb_pending = false;
+  rgb_send_now(rgb_pending_grb);
+}
 
 static void rgb_show(void)
 {
@@ -256,7 +273,9 @@ static void rgb_show(void)
   if (state.rgb_ready)
   {
     const uint32_t brightness = (255U * state.rgb_brightness + 50U) / 100U;
-    rgb_send(channels[state.rgb_index] * brightness);
+    rgb_pending_grb = channels[state.rgb_index] * brightness;
+    rgb_pending = true;
+    rgb_poll();
   }
 }
 
@@ -377,24 +396,45 @@ bool device_set_boot_sound(unsigned preset)
   return true;
 }
 
-static bool read_adc(void)
+static bool adc_start_nonblocking(void)
 {
   hal_adc_handle_t *adc = mx_adc1_gethandle();
-  state.adc_valid = false;
-  if (!state.adc_ready || HAL_ADC_REG_StartConv(adc) != HAL_OK)
+  if (!state.adc_ready) return false;
+  if (adc_converting) return true;
+  LL_ADC_ClearFlag_EOC(ADC1);
+  if (HAL_ADC_REG_StartConv(adc) != HAL_OK)
   {
+    state.adc_valid = false;
     return false;
   }
-  if (HAL_ADC_REG_PollForConv(adc, 2U) != HAL_OK)
+  adc_converting = true;
+  adc_conv_started_at = HAL_GetTick();
+  return true;
+}
+
+static void adc_poll(uint32_t now)
+{
+  if (!adc_converting) return;
+  hal_adc_handle_t *adc = mx_adc1_gethandle();
+  if (LL_ADC_IsActiveFlag_EOC(ADC1) != 0U)
+  {
+    state.adc_raw = (uint16_t)HAL_ADC_REG_ReadConversionData(adc);
+    state.adc_mv = (uint16_t)(((uint32_t)state.adc_raw * 3300U + 2047U) / 4095U);
+    state.adc_sample_at = now;
+    state.adc_valid = true;
+    adc_converting = false;
+  }
+  else if (now - adc_conv_started_at >= 5U)
   {
     (void)HAL_ADC_REG_StopConv(adc);
-    return false;
+    state.adc_valid = false;
+    adc_converting = false;
   }
-  state.adc_raw = (uint16_t)HAL_ADC_REG_ReadConversionData(adc);
-  state.adc_mv = (uint16_t)(((uint32_t)state.adc_raw * 3300U + 2047U) / 4095U);
-  state.adc_sample_at = HAL_GetTick();
-  state.adc_valid = true;
-  return true;
+}
+
+static bool read_adc(void)
+{
+  return adc_start_nonblocking();
 }
 
 void device_init(void)
@@ -456,10 +496,13 @@ void device_poll(uint32_t now)
   {
     (void)device_save_settings();
   }
+  settings_poll(now);
+  rgb_poll();
+  adc_poll(now);
   if (now - adc_at >= 1000U)
   {
     adc_at = now;
-    (void)read_adc();
+    (void)adc_start_nonblocking();
   }
 }
 

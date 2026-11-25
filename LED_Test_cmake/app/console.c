@@ -1,5 +1,7 @@
 #include "console.h"
 #include "device.h"
+#include "scheduler.h"
+#include "tft_test.h"
 #include "ui.h"
 #include "uart_debug.h"
 #include "embedded_cli.h"
@@ -9,7 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { RX_SIZE = 512, TX_SIZE = 2048, CLI_SIZE = 1088, POLL_BUDGET = 96 };
+enum { RX_SIZE = 512, TX_SIZE = 2048, CLI_SIZE = 1280, POLL_BUDGET = 96 };
 static uint8_t rx_buffer[RX_SIZE], tx_buffer[TX_SIZE];
 static volatile uint16_t rx_read, rx_write;
 static volatile uint32_t rx_errors, received_total;
@@ -106,8 +108,8 @@ static void print_status(EmbeddedCli *cli)
   {
     embeddedCliPrint(cli, "ADC PA2: unavailable");
   }
-  (void)snprintf(line, sizeof(line), "Flash: pending replacement | UART RX errors: %lu | TX dropped: %lu",
-                 (unsigned long)rx_errors, (unsigned long)tx_dropped);
+  (void)snprintf(line, sizeof(line), "SPI1 DMA: %s | UART RX errors: %lu | TX dropped: %lu",
+                 tft_dma_enabled() ? "ON" : "OFF", (unsigned long)rx_errors, (unsigned long)tx_dropped);
   embeddedCliPrint(cli, line);
 }
 
@@ -124,7 +126,31 @@ static void print_events(EmbeddedCli *cli)
 }
 
 enum { CMD_STATUS, CMD_ADC, CMD_PWM, CMD_LOG, CMD_BEEP, CMD_RGB, CMD_TFT, CMD_FLASH,
-       CMD_PATTERN, CMD_PROBE, CMD_MEASURE, CMD_PWM_TOGGLE, CMD_UI, CMD_UART };
+       CMD_PATTERN, CMD_PROBE, CMD_MEASURE, CMD_PWM_TOGGLE, CMD_UI, CMD_UART, CMD_TOP };
+
+static void print_top(EmbeddedCli *cli, bool reset)
+{
+  if (reset)
+  {
+    sched_reset_stats();
+    embeddedCliPrint(cli, "Scheduler stats reset.");
+    return;
+  }
+  const uint32_t win_ms = sched_window_ms(HAL_GetTick());
+  char line[76];
+  embeddedCliPrint(cli, "TASK       PER(ms)   RUNS     LAST(us)  MAX(us)  CPU%");
+  for (unsigned i = 0; i < sched_task_count(); ++i)
+  {
+    const sched_task_t *t = sched_task_info(i);
+    if (t == NULL) continue;
+    const uint32_t cpu_x10 = (uint32_t)(t->total_us / win_ms); /* us / (ms*1000) * 1000 = per-mille = % * 10 */
+    (void)snprintf(line, sizeof(line), "%-10s %7lu %8lu %8lu %8lu  %lu.%lu%%",
+                   t->name, (unsigned long)t->period_ms, (unsigned long)t->runs,
+                   (unsigned long)t->last_us, (unsigned long)t->max_us,
+                   (unsigned long)(cpu_x10 / 10U), (unsigned long)(cpu_x10 % 10U));
+    embeddedCliPrint(cli, line);
+  }
+}
 
 static void execute(EmbeddedCli *cli, device_action_t action)
 {
@@ -282,8 +308,8 @@ static bool set_level(uintptr_t id, const char *key, const char *digits)
 
 static bool set_tone(const char *argument)
 {
-  static const char *const names[DEVICE_BUZZER_TONE_COUNT] = {"low", "mid", "high"};
-  for (unsigned i = 0; i < DEVICE_BUZZER_TONE_COUNT; ++i)
+  static const char *const names[] = {"low", "mid", "high"};
+  for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
   {
     if (strcmp(argument, names[i]) == 0)
     {
@@ -336,11 +362,18 @@ static void command(EmbeddedCli *cli, char *args, void *context)
         {
           if (strcmp(arg, directions[i]) == 0)
           {
-            ui_input((ui_event_t)i);
+            (void)ui_post_event((ui_event_t)i);
             embeddedCliPrint(cli, "OK");
             return;
           }
         }
+      }
+      break;
+    case CMD_TOP:
+      if (arg == NULL || strcmp(arg, "reset") == 0)
+      {
+        print_top(cli, arg != NULL);
+        return;
       }
       break;
     case CMD_ADC:
@@ -386,6 +419,7 @@ static const CliCommandBinding bindings[] = {
   COMMAND("flash", "Show external Flash availability", CMD_FLASH),
   COMMAND("ui", "ui prev|next|enter|back - navigate the screen", CMD_UI),
   COMMAND("uart", "uart [1|2|4|5] [on|off|test|baud <rate>|frame <8N1|8E1|8O1|8N2>]", CMD_UART),
+  COMMAND("top", "top [reset] - show task execution times and CPU%", CMD_TOP),
   COMMAND("a", "Alias for adc read", CMD_ADC),
   COMMAND("b", "Alias for beep", CMD_BEEP),
   COMMAND("r", "Alias for rgb", CMD_RGB),
@@ -446,6 +480,11 @@ bool console_init(void)
   LL_USART_EnableIT_RXNE_RXFNE(USART2);
   console_report("STM32C542 device console | USART2 115200 8N1");
   return true;
+}
+
+bool console_busy(void)
+{
+  return rx_read != rx_write || tx_read != tx_write;
 }
 
 void console_poll(void)

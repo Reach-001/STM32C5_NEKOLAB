@@ -1,39 +1,55 @@
 /**
   ******************************************************************************
   * file           : main.c
-  * brief          : Board bring-up demo for the STM32C542CCU6 core board.
-  ******************************************************************************
-  *
-  * Copyright (c) 2025 STMicroelectronics.
-  * All rights reserved.
-  *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
-  *
+  * brief          : Cooperative bare-metal firmware for STM32C542CCU6 core board.
   ******************************************************************************
   */
 #include "main.h"
 #include "console.h"
 #include "device.h"
+#include "scheduler.h"
+#include "stm32c5xx_ll_dbgmcu.h"
 #include "stm32c5xx_ll_exti.h"
+#include "stm32c5xx_ll_iwdg.h"
 #include "tft_measure.h"
 #include "tft_probe.h"
 #include "tft_test.h"
-#include "ui.h"
 #include "uart_debug.h"
-
-#include <string.h>
+#include "ui.h"
 
 enum {
-  HEARTBEAT_MS = 500, DEBOUNCE_MS = 20, PATTERN_HOLD_MS = 1250,
-  ENCODER_STEP_MS = 20, ENCODER_BACKLOG_MAX = 10,
+  HEARTBEAT_MS = 500,
+  INPUT_POLL_MS = 5,
+  DEBOUNCE_MS = 20,
+  PATTERN_HOLD_MS = 1250,
+  ENCODER_STEP_MS = 20,
+  ENCODER_BACKLOG_MAX = 10,
+  IWDG_RELOAD_VALUE = 1500, /* ~3 s at 32 kHz LSI / 64 prescaler */
 };
+
+typedef enum
+{
+  DISP_OWNER_UI = 0,
+  DISP_OWNER_PATTERN,
+  DISP_OWNER_PROBE,
+  DISP_OWNER_MEASURE,
+} disp_owner_t;
+
+typedef struct
+{
+  uint32_t changed_at;
+  bool raw, down;
+} button_t;
 
 static uint8_t encoder_last_phase;
 static int8_t encoder_edges;
 static volatile int8_t encoder_pending;
 static uint32_t encoder_nav_at;
+
+static button_t back_button;
+static button_t encoder_button;
+static disp_owner_t disp_owner = DISP_OWNER_UI;
+static uint32_t pattern_hold_at;
 
 static void encoder_discard(void)
 {
@@ -43,12 +59,6 @@ static void encoder_discard(void)
   encoder_edges = 0;
   __set_PRIMASK(irq_state);
 }
-
-typedef struct
-{
-  uint32_t changed_at;
-  bool raw, down;
-} button_t;
 
 static void poll_button(button_t *button, bool raw, uint32_t now, bool back_key)
 {
@@ -63,7 +73,7 @@ static void poll_button(button_t *button, bool raw, uint32_t now, bool back_key)
     if (raw)
     {
       encoder_discard();
-      ui_input(back_key ? UI_BACK : UI_ENTER);
+      (void)ui_post_event(back_key ? UI_BACK : UI_ENTER);
     }
   }
 }
@@ -96,7 +106,6 @@ static void encoder_edge(uint32_t line)
     const int8_t detent = encoder_edges > 0 ? 1 : -1;
     encoder_edges = 0;
     int8_t pending = encoder_pending;
-    // Reversing direction replaces motion that has not been shown yet.
     if ((detent > 0 && pending < 0) || (detent < 0 && pending > 0))
     {
       pending = 0;
@@ -137,24 +146,120 @@ static void encoder_init(void)
   LL_EXTI_EnableIT_0_31(lines);
 }
 
-static void poll_encoder(uint32_t now)
+static void iwdg_init(void)
 {
-  if (encoder_pending == 0 || now - encoder_nav_at < ENCODER_STEP_MS)
+  /* Keep SWD debug active during __WFI() Sleep and pause IWDG when halted. */
+  LL_DBGMCU_EnableDebugLowPowerMode(LL_DBGMCU_SLEEP_MODE_DEBUG);
+  LL_DBGMCU_APB1_GRP1_FreezePeriph(LL_DBGMCU_IWDG_STOP);
+  LL_IWDG_Enable(IWDG);
+  LL_IWDG_EnableWriteAccess(IWDG);
+  LL_IWDG_SetPrescaler(IWDG, LL_IWDG_PRESCALER_64);
+  LL_IWDG_SetReloadCounter(IWDG, IWDG_RELOAD_VALUE);
+  const uint32_t start = HAL_GetTick();
+  while (LL_IWDG_IsReady(IWDG) == 0U && HAL_GetTick() - start < 50U) {}
+  LL_IWDG_ReloadCounter(IWDG);
+}
+
+/* ---------- Cooperative Bare-Metal Tasks ---------- */
+
+static void task_heartbeat(uint32_t now)
+{
+  (void)now;
+  HAL_GPIO_TogglePin(LED_PORT, LED_PIN);
+}
+
+static void task_input(uint32_t now)
+{
+  poll_button(&back_button, HAL_GPIO_ReadPin(USER_KEY_PORT, USER_KEY_PIN) == HAL_GPIO_PIN_RESET, now, true);
+  poll_button(&encoder_button, HAL_GPIO_ReadPin(S_PORT, S_PIN) == HAL_GPIO_PIN_RESET, now, false);
+
+  if (encoder_pending != 0 && now - encoder_nav_at >= ENCODER_STEP_MS)
   {
-    return;
+    const uint32_t irq_state = __get_PRIMASK();
+    __disable_irq();
+    const int8_t pending = encoder_pending;
+    const int8_t detent = pending > 0 ? 1 : (pending < 0 ? -1 : 0);
+    encoder_pending = pending - detent;
+    __set_PRIMASK(irq_state);
+    if (detent != 0)
+    {
+      encoder_nav_at = now;
+      (void)ui_post_event(detent > 0 ? UI_NEXT : UI_PREVIOUS);
+    }
+  }
+}
+
+static void task_console(uint32_t now)
+{
+  (void)now;
+  console_poll();
+}
+
+static void task_uart_debug(uint32_t now)
+{
+  (void)now;
+  uart_debug_poll();
+}
+
+static void task_device(uint32_t now)
+{
+  device_poll(now);
+}
+
+static void task_display(uint32_t now)
+{
+  const char *message = tft_test_poll();
+  if (message != NULL)
+  {
+    console_report(message);
+  }
+  if (tft_test_take_pattern_sent())
+  {
+    disp_owner = DISP_OWNER_PATTERN;
+    pattern_hold_at = now;
   }
 
-  const uint32_t irq_state = __get_PRIMASK();
-  __disable_irq();
-  const int8_t pending = encoder_pending;
-  const int8_t detent = pending > 0 ? 1 : (pending < 0 ? -1 : 0);
-  encoder_pending = pending - detent;
-  __set_PRIMASK(irq_state);
-  if (detent != 0)
+  message = tft_probe_poll();
+  if (message != NULL) console_report(message);
+
+  message = tft_measure_poll();
+  if (message != NULL) console_report(message);
+
+  /* Explicit display bus ownership arbiter */
+  if (tft_probe_busy())
   {
-    encoder_nav_at = now;
-    ui_input(detent > 0 ? UI_NEXT : UI_PREVIOUS);
+    disp_owner = DISP_OWNER_PROBE;
   }
+  else if (tft_measure_busy())
+  {
+    disp_owner = DISP_OWNER_MEASURE;
+  }
+  else if (disp_owner == DISP_OWNER_PATTERN)
+  {
+    if (now - pattern_hold_at >= PATTERN_HOLD_MS)
+      disp_owner = DISP_OWNER_UI;
+  }
+  else
+  {
+    disp_owner = DISP_OWNER_UI;
+  }
+
+  if (disp_owner != DISP_OWNER_PROBE && disp_owner != DISP_OWNER_MEASURE)
+  {
+    tft_test_prepare();
+  }
+
+  ui_poll(now, disp_owner == DISP_OWNER_UI && tft_test_ready());
+}
+
+static bool system_can_sleep(void)
+{
+  return encoder_pending == 0
+         && !console_busy()
+         && !ui_is_busy()
+         && !tft_test_needs_cpu()
+         && disp_owner != DISP_OWNER_PROBE
+         && disp_owner != DISP_OWNER_MEASURE;
 }
 
 int main(void)
@@ -164,62 +269,32 @@ int main(void)
     return -1;
   }
 
+  sched_init();
   device_init();
   (void)console_init();
   ui_init();
   encoder_init();
   tft_test_prepare();
+  iwdg_init();
 
-  uint32_t heartbeat_at = HAL_GetTick();
-  uint32_t pattern_at = 0;
-  bool hold_pattern = false;
-  button_t back_button = {0}, encoder_button = {0};
+  (void)sched_add("heartbeat", task_heartbeat, HEARTBEAT_MS);
+  (void)sched_add("input", task_input, INPUT_POLL_MS);
+  (void)sched_add("console", task_console, 0U);
+  (void)sched_add("uart_dbg", task_uart_debug, 0U);
+  (void)sched_add("device", task_device, 0U);
+  (void)sched_add("display", task_display, 0U);
+
   HAL_GPIO_WritePin(LED_PORT, LED_PIN, LED_ACTIVE_STATE);
   for (;;)
   {
-    const uint32_t now = HAL_GetTick();
-    if (now - heartbeat_at >= HEARTBEAT_MS)
+    sched_tick(HAL_GetTick());
+    LL_IWDG_ReloadCounter(IWDG);
+    __disable_irq();
+    if (system_can_sleep())
     {
-      heartbeat_at = now;
-      HAL_GPIO_TogglePin(LED_PORT, LED_PIN);
+      __DSB();
+      __WFI();
     }
-    poll_button(&back_button, HAL_GPIO_ReadPin(USER_KEY_PORT, USER_KEY_PIN) == HAL_GPIO_PIN_RESET, now, true);
-    poll_button(&encoder_button, HAL_GPIO_ReadPin(S_PORT, S_PIN) == HAL_GPIO_PIN_RESET, now, false);
-    poll_encoder(now);
-    console_poll();
-    uart_debug_poll();
-    device_poll(now);
-
-    const char *message = tft_test_poll();
-    if (message != NULL)
-    {
-      if (strstr(message, " sent") != NULL)
-      {
-        pattern_at = HAL_GetTick();
-        hold_pattern = true;
-      }
-      console_report(message);
-    }
-    message = tft_probe_poll();
-    if (message != NULL)
-    {
-      console_report(message);
-    }
-    message = tft_measure_poll();
-    if (message != NULL)
-    {
-      console_report(message);
-    }
-
-    const bool diagnostics_busy = tft_probe_busy() || tft_measure_busy();
-    if (!diagnostics_busy)
-    {
-      tft_test_prepare();
-    }
-    if (hold_pattern && HAL_GetTick() - pattern_at >= PATTERN_HOLD_MS)
-    {
-      hold_pattern = false;
-    }
-    ui_poll(now, !diagnostics_busy && !hold_pattern && tft_test_ready());
+    __enable_irq();
   }
 }

@@ -14,8 +14,8 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 系统时钟 | 144 MHz（HSI 144 MHz → PSI 144 MHz，Flash 4 WS，ICACHE 开启），更换官方芯片后运行稳定 |
-| TFT | SPI1，UI 刷屏 48 MHz，初始化 9 MHz，实测正常 |
+| 系统时钟 | 144 MHz（HSI 144 MHz → PSI 144 MHz，Flash 4 WS，ICACHE 开启），协作式任务调度 + DWT `top` 剖析 + IWDG + `__WFI()` 空闲休眠 |
+| TFT | SPI1 + `LPDMA1_CH0` 双缓冲乒乓异步刷屏，UI 刷屏 48 MHz，初始化 9 MHz，实测正常 |
 | 旋钮 / 按键 | 旋钮两相 PA8、PB14（EXTI），旋钮按键与 USER 键轮询消抖 |
 | UART | USART2（PA11/PA12）为调试终端；USART1、UART4、UART5 可在屏幕或终端中启停与调参 |
 | ADC / PWM / 蜂鸣器 / RGB | 已测试 |

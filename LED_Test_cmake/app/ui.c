@@ -32,12 +32,29 @@ enum {
   ADC_HISTORY_LEN = 36,
 };
 
-/* ---------- Palette & Dirty-Strip TFT Flush ---------- */
+/* ---------- Palette & Double-Buffered DMA Dirty-Strip TFT Flush ---------- */
 
 static uint16_t palette[ASTRA_TONE_COUNT];
 static uint8_t displayed[FRAME_BYTES];
 static uint8_t displayed_colors[COLOR_ROWS * COLOR_COLUMNS];
-static uint8_t strip[LCD_WIDTH * STRIP_ROWS * 2U] __attribute__((aligned(4)));
+static uint8_t strip[2][LCD_WIDTH * STRIP_ROWS * 2U] __attribute__((aligned(4)));
+
+typedef struct
+{
+  uint16_t x, y, w, h;
+  unsigned tile_offset;
+  unsigned first_cell, end_cell;
+  unsigned mask;
+  bool interlaced_row;
+} strip_job_t;
+
+static uint8_t prep_buf;
+static bool prep_ready;
+static strip_job_t prep_job;
+
+enum { UI_EVENT_QUEUE_SIZE = 16 };
+static ui_event_t event_queue[UI_EVENT_QUEUE_SIZE];
+static volatile uint8_t ev_head, ev_tail;
 
 static bool started;
 static bool displayed_valid;
@@ -86,6 +103,7 @@ static void start_flush(void)
 {
   next_x = 0U;
   next_y = (interlaced_active() && benchmark_field_odd) ? 1U : 0U;
+  prep_ready = false;
   flushing = true;
   content_written = false;
 }
@@ -111,20 +129,15 @@ static bool cell_changed(const uint8_t *canvas, const uint8_t *colors,
   return false;
 }
 
-static void flush_strip(void)
+static bool prepare_next_strip(void)
 {
   const uint8_t *canvas = astra_driver_canvas_buffer();
   const uint8_t *colors = astra_driver_color_buffer();
+  uint8_t *dst = strip[prep_buf];
 
   if (interlaced_active())
   {
-    if (next_y >= LCD_HEIGHT)
-    {
-      flushing = false;
-      benchmark_field_odd = !benchmark_field_odd;
-      ++updated_frames;
-      return;
-    }
+    if (next_y >= LCD_HEIGHT) return false;
     const unsigned tile_offset = (next_y / 8U) * LCD_WIDTH;
     const unsigned color_offset = (next_y / COLOR_CELL_ROWS) * COLOR_COLUMNS;
     const unsigned pixel_mask = 1U << (next_y % 8U);
@@ -135,19 +148,18 @@ static void flush_strip(void)
       for (unsigned x = cell * COLOR_WIDTH; x < (cell + 1U) * COLOR_WIDTH; ++x)
       {
         const uint16_t pixel = (canvas[tile_offset + x] & pixel_mask) ? color : BACKGROUND_RGB565;
-        strip[offset++] = (uint8_t)(pixel >> 8U);
-        strip[offset++] = (uint8_t)pixel;
+        dst[offset++] = (uint8_t)(pixel >> 8U);
+        dst[offset++] = (uint8_t)pixel;
       }
     }
-    if (!tft_write_rgb565(0U, (uint16_t)next_y, LCD_WIDTH, 1U, strip))
-    {
-      flushing = false;
-      displayed_valid = false;
-      console_report("TFT UI: refresh failed");
-      return;
-    }
+    prep_job.x = 0U;
+    prep_job.y = (uint16_t)next_y;
+    prep_job.w = LCD_WIDTH;
+    prep_job.h = 1U;
+    prep_job.interlaced_row = true;
     next_y += 2U;
-    return;
+    prep_ready = true;
+    return true;
   }
 
   while (next_y < LCD_HEIGHT)
@@ -191,38 +203,90 @@ static void flush_strip(void)
         for (unsigned x = cell * COLOR_WIDTH; x < (cell + 1U) * COLOR_WIDTH; ++x)
         {
           const uint16_t pixel = (canvas[tile_offset + x] & pixel_mask) ? color : BACKGROUND_RGB565;
-          strip[offset++] = (uint8_t)(pixel >> 8U);
-          strip[offset++] = (uint8_t)pixel;
+          dst[offset++] = (uint8_t)(pixel >> 8U);
+          dst[offset++] = (uint8_t)pixel;
         }
       }
     }
 
-    if (!tft_write_rgb565((uint16_t)first, (uint16_t)next_y, (uint16_t)(end - first), (uint16_t)count, strip))
+    prep_job.x = (uint16_t)first;
+    prep_job.y = (uint16_t)next_y;
+    prep_job.w = (uint16_t)(end - first);
+    prep_job.h = (uint16_t)count;
+    prep_job.tile_offset = tile_offset;
+    prep_job.first_cell = first_cell;
+    prep_job.end_cell = end_cell;
+    prep_job.mask = mask;
+    prep_job.interlaced_row = false;
+    next_x = end_cell;
+    prep_ready = true;
+    return true;
+  }
+  return false;
+}
+
+static void flush_strip(void)
+{
+  /* 1. If a pre-rendered strip is ready and SPI1 DMA is idle, launch async DMA immediately. */
+  if (prep_ready && !tft_dma_busy())
+  {
+    const uint8_t *canvas = astra_driver_canvas_buffer();
+    const uint8_t *colors = astra_driver_color_buffer();
+    if (!tft_write_rgb565_async(prep_job.x, prep_job.y, prep_job.w, prep_job.h, strip[prep_buf]))
     {
       flushing = false;
+      prep_ready = false;
       displayed_valid = false;
       console_report("TFT UI: refresh failed");
       return;
     }
 
-    for (unsigned x = first; x < end; ++x)
+    if (!prep_job.interlaced_row)
     {
-      const unsigned index = tile_offset + x;
-      displayed[index] = (uint8_t)((displayed[index] & ~mask) | (canvas[index] & mask));
+      const unsigned first = prep_job.x;
+      const unsigned end = (unsigned)prep_job.x + prep_job.w;
+      for (unsigned x = first; x < end; ++x)
+      {
+        const unsigned index = prep_job.tile_offset + x;
+        displayed[index] = (uint8_t)((displayed[index] & ~prep_job.mask) | (canvas[index] & prep_job.mask));
+      }
+      for (unsigned y = prep_job.y; y < (unsigned)prep_job.y + prep_job.h; y += COLOR_CELL_ROWS)
+      {
+        const unsigned color_offset = (y / COLOR_CELL_ROWS) * COLOR_COLUMNS;
+        memcpy(displayed_colors + color_offset + prep_job.first_cell,
+               colors + color_offset + prep_job.first_cell,
+               prep_job.end_cell - prep_job.first_cell);
+      }
+      content_written |= (!in_astra || astra_is_in_user_item()) ? (prep_job.y >= HEADER_LINE || first < 160U) : true;
     }
-    for (unsigned y = next_y; y < next_y + count; y += COLOR_CELL_ROWS)
-    {
-      const unsigned color_offset = (y / COLOR_CELL_ROWS) * COLOR_COLUMNS;
-      memcpy(displayed_colors + color_offset + first_cell, colors + color_offset + first_cell, end_cell - first_cell);
-    }
-    content_written |= (!in_astra || astra_is_in_user_item()) ? (next_y >= HEADER_LINE || first < 160U) : true;
-    next_x = end_cell;
-    return;
+
+    prep_ready = false;
+    prep_buf ^= 1U;
   }
 
-  displayed_valid = true;
-  flushing = false;
-  if (content_written) ++updated_frames;
+  /* 2. While DMA runs in the background, pre-render the next dirty strip into the alternate buffer. */
+  if (!prep_ready)
+  {
+    if (prepare_next_strip())
+    {
+      /* On synchronous/fast paths where DMA already finished, immediately submit once more on next poll. */
+      return;
+    }
+    if (!tft_dma_busy())
+    {
+      if (interlaced_active())
+      {
+        benchmark_field_odd = !benchmark_field_odd;
+        ++updated_frames;
+      }
+      else
+      {
+        displayed_valid = true;
+        if (content_written) ++updated_frames;
+      }
+      flushing = false;
+    }
+  }
 }
 
 /* ---------- Drawing Helpers for User Pages & Standby ---------- */
@@ -1364,6 +1428,10 @@ static void build_menu_tree(void)
 
 void ui_init(void)
 {
+  astra_reset_pools();
+  ev_head = ev_tail = 0U;
+  prep_buf = 0U;
+  prep_ready = false;
   init_palette();
   astra_ui_driver_init();
   refresh_dynamic_badges();
@@ -1377,6 +1445,38 @@ void ui_init(void)
   fps_since = HAL_GetTick();
   last_render = fps_since;
   started = true;
+}
+
+bool ui_post_event(ui_event_t event)
+{
+  if (!started) return false;
+  const uint8_t next = (uint8_t)((ev_head + 1U) % UI_EVENT_QUEUE_SIZE);
+  if (next == ev_tail) return false;
+  event_queue[ev_head] = event;
+  ev_head = next;
+  input_pending = true;
+  return true;
+}
+
+bool ui_is_busy(void)
+{
+  if (ev_head != ev_tail || benchmark_full || benchmark_interlaced) return true;
+  if (flushing)
+  {
+    /* Stay awake only when CPU needs to render next strip or submit a ready strip to DMA. */
+    return !prep_ready || !tft_dma_busy();
+  }
+  return false;
+}
+
+static void ui_drain_events(void)
+{
+  while (ev_tail != ev_head)
+  {
+    const ui_event_t ev = event_queue[ev_tail];
+    ev_tail = (uint8_t)((ev_tail + 1U) % UI_EVENT_QUEUE_SIZE);
+    ui_input(ev);
+  }
 }
 
 void ui_input(ui_event_t event)
@@ -1398,6 +1498,7 @@ void ui_input(ui_event_t event)
       {
         benchmark_interlaced = false;
         flushing = false;
+        prep_ready = false;
         displayed_valid = false;
       }
       astra_selector_exit_current_item();
@@ -1420,6 +1521,8 @@ void ui_input(ui_event_t event)
 
 void ui_poll(uint32_t now, bool display_available)
 {
+  ui_drain_events();
+
   const uint32_t meter_elapsed = now - fps_since;
   if (meter_elapsed >= 1000U)
   {
@@ -1432,6 +1535,7 @@ void ui_poll(uint32_t now, bool display_available)
   {
     displayed_valid = false;
     flushing = false;
+    prep_ready = false;
     return;
   }
 

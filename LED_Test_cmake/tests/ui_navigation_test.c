@@ -167,6 +167,9 @@ bool uart_debug_test_tx(unsigned port)
   return true;
 }
 
+bool tft_dma_busy(void) { return false; }
+void tft_dma_wait(void) {}
+
 bool tft_write_rgb565(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint8_t *bytes)
 {
   assert(w > 0U && h > 0U && h <= STRIP_ROWS && x + w <= LCD_WIDTH && y + h <= LCD_HEIGHT);
@@ -184,6 +187,11 @@ bool tft_write_rgb565(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint
     }
   }
   return true;
+}
+
+bool tft_write_rgb565_async(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint8_t *bytes)
+{
+  return tft_write_rgb565(x, y, w, h, bytes);
 }
 
 static void advance(unsigned ms)
@@ -465,7 +473,7 @@ int main(void)
   advance(900);
   assert(benchmark_full && astra_exit_animation_finished);
   const unsigned frames_before = updated_frames;
-  for (unsigned i = 0; i < 150U; ++i) ui_poll(tick, true);
+  for (unsigned i = 0; i < 300U; ++i) ui_poll(tick, true);
   assert(updated_frames > frames_before + 1U);
   ui_input(UI_BACK);
   advance(900);
@@ -538,6 +546,13 @@ int main(void)
   assert(in_astra);
   assert(astra_info_bar.is_running);
   advance(500);
+  assert(astra_selector.selected_index == 0U);
+
+  /* Verify async event queue decoupling via ui_post_event */
+  assert(ui_post_event(UI_NEXT));
+  assert(ui_post_event(UI_PREVIOUS));
+  assert(ui_is_busy());
+  advance(80);
   assert(astra_selector.selected_index == 0U);
 
   /* Verify settings persistence hooks were invoked on confirms */

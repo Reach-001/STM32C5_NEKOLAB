@@ -159,6 +159,7 @@ typedef struct astra_user_item_t
 } astra_user_item_t;
 
 extern astra_list_item_t *astra_get_root_list(void);
+extern void astra_reset_pools(void);
 
 extern astra_switch_item_t *astra_to_switch_item(astra_list_item_t *_astra_list_item);
 extern astra_button_item_t *astra_to_button_item(astra_list_item_t *_astra_list_item);

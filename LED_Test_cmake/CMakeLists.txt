@@ -28,7 +28,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 include(cmake/astra-sources.cmake)
 
 target_sources(${PROJECT_NAME} PRIVATE
-  app/console.c app/device.c app/settings.c app/uart_debug.c app/ui.c app/ui_fonts.c
+  app/console.c app/device.c app/scheduler.c app/settings.c app/uart_debug.c app/ui.c app/ui_fonts.c
   third_party/embedded_cli/embedded_cli.c
   ${ASTRA_SOURCES}
 )

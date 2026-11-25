@@ -1,6 +1,8 @@
 #include "tft_test.h"
 #include "mx_gpio_default.h"
 #include "mx_spi1.h"
+#include "stm32c5xx_hal_dma.h"
+#include "stm32c5xx_ll_spi.h"
 
 #include <stddef.h>
 
@@ -166,8 +168,107 @@ static const char *tft_error(void)
   return "TFT: SPI transfer failed\r\n";
 }
 
+static hal_dma_handle_t hdma_spi1_tx;
+static bool dma_ready;
+static bool dma_failed;
+static volatile bool spi_dma_active;
+static bool pattern_sent_flag;
+
+void LPDMA1_CH0_IRQHandler(void)
+{
+  DMA_Channel_TypeDef *ch = HAL_DMA_GetLLInstance(&hdma_spi1_tx);
+  const uint32_t err_flags = LL_DMA_READ_REG(ch, CSR) & (LL_DMA_FLAG_DTE | LL_DMA_FLAG_ULE | LL_DMA_FLAG_USE);
+  HAL_DMA_IRQHandler(&hdma_spi1_tx);
+  if (err_flags != 0U)
+  {
+    LL_SPI_DisableIT_EOT(SPI1);
+    LL_SPI_DisableDMAReq_TX(SPI1);
+    LL_SPI_Disable(SPI1);
+    spi_dma_active = false;
+    dma_failed = true;
+    dma_ready = false;
+  }
+}
+
+void SPI1_IRQHandler(void)
+{
+  if (LL_SPI_IsActiveFlag_EOT(SPI1) != 0U)
+  {
+    LL_SPI_ClearFlag_EOT(SPI1);
+    LL_SPI_ClearFlag_TXTF(SPI1);
+    LL_SPI_DisableIT_EOT(SPI1);
+    LL_SPI_DisableDMAReq_TX(SPI1);
+    LL_SPI_Disable(SPI1);
+    spi_dma_active = false;
+  }
+}
+
+static void tft_dma_init(void)
+{
+  if (dma_ready || dma_failed) return;
+
+  HAL_RCC_LPDMA1_EnableClock();
+  const hal_dma_direct_xfer_config_t cfg = {
+    .request = HAL_LPDMA1_REQUEST_SPI1_TX,
+    .direction = HAL_DMA_DIRECTION_MEMORY_TO_PERIPH,
+    .src_inc = HAL_DMA_SRC_ADDR_INCREMENTED,
+    .dest_inc = HAL_DMA_DEST_ADDR_FIXED,
+    .src_data_width = HAL_DMA_SRC_DATA_WIDTH_BYTE,
+    .dest_data_width = HAL_DMA_DEST_DATA_WIDTH_BYTE,
+    .priority = HAL_DMA_PRIORITY_HIGH,
+  };
+  if (HAL_DMA_Init(&hdma_spi1_tx, HAL_LPDMA1_CH0) != HAL_OK
+      || HAL_DMA_SetConfigDirectXfer(&hdma_spi1_tx, &cfg) != HAL_OK)
+  {
+    dma_failed = true;
+    return;
+  }
+
+  NVIC_SetPriority(LPDMA1_CH0_IRQn, 4U);
+  NVIC_EnableIRQ(LPDMA1_CH0_IRQn);
+  NVIC_SetPriority(SPI1_IRQn, 4U);
+  NVIC_EnableIRQ(SPI1_IRQn);
+  dma_ready = true;
+}
+
+bool tft_dma_enabled(void)
+{
+  return dma_ready;
+}
+
+bool tft_dma_busy(void)
+{
+  return spi_dma_active || (dma_ready && HAL_DMA_GetState(&hdma_spi1_tx) != HAL_DMA_STATE_IDLE);
+}
+
+void tft_dma_wait(void)
+{
+  if (!tft_dma_busy()) return;
+  const uint32_t start = HAL_GetTick();
+  while (tft_dma_busy())
+  {
+    if (HAL_GetTick() - start >= 20U)
+    {
+      LL_SPI_DisableIT_EOT(SPI1);
+      LL_SPI_DisableDMAReq_TX(SPI1);
+      LL_SPI_Disable(SPI1);
+      if (dma_ready) (void)HAL_DMA_Abort(&hdma_spi1_tx);
+      spi_dma_active = false;
+      break;
+    }
+  }
+}
+
+bool tft_test_take_pattern_sent(void)
+{
+  const bool sent = pattern_sent_flag;
+  pattern_sent_flag = false;
+  return sent;
+}
+
 bool tft_use_default_bus(void)
 {
+  tft_dma_wait();
   if (!ui_bus_fast)
   {
     return true;
@@ -186,6 +287,7 @@ static bool tft_configure_ui_bus(void)
 {
   if (ui_bus_fast || ui_bus_fallback)
   {
+    tft_dma_init();
     return true;
   }
 
@@ -193,6 +295,7 @@ static bool tft_configure_ui_bus(void)
   if (HAL_RCC_PSIK_Enable(HAL_RCC_PSIK_DIV1_5) != HAL_OK)
   {
     ui_bus_fallback = true;
+    tft_dma_init();
     return true;
   }
   if (HAL_SPI_SetBaudRatePrescaler(mx_spi1_gethandle(), HAL_SPI_BAUD_RATE_PRESCALER_2) != HAL_OK
@@ -203,6 +306,7 @@ static bool tft_configure_ui_bus(void)
     return false;
   }
   ui_bus_fast = true;
+  tft_dma_init();
   return true;
 }
 
@@ -220,10 +324,19 @@ bool tft_test_ready(void)
   return panel_on && phase == TFT_IDLE;
 }
 
-bool tft_write_rgb565(uint16_t x, uint16_t y, uint16_t width, uint16_t height, const uint8_t *pixels)
+bool tft_test_needs_cpu(void)
+{
+  return phase == TFT_ASSERT_RESET || phase == TFT_DRAW;
+}
+
+bool tft_write_rgb565_async(uint16_t x, uint16_t y, uint16_t width, uint16_t height, const uint8_t *pixels)
 {
   if (!tft_test_ready() || pixels == NULL || width == 0U || height == 0U || height > 8U
       || (uint32_t)x + width > TFT_WIDTH || (uint32_t)y + height > TFT_HEIGHT)
+  {
+    return false;
+  }
+  if (tft_dma_busy())
   {
     return false;
   }
@@ -232,18 +345,57 @@ bool tft_write_rgb565(uint16_t x, uint16_t y, uint16_t width, uint16_t height, c
     return false;
   }
 
+  const uint32_t bytes = (uint32_t)width * height * 2U;
+  if (!tft_set_window(x, y, width, height))
+  {
+    ui_bus_fallback = true;
+    (void)tft_error();
+    return false;
+  }
+
+  if (dma_ready)
+  {
+    HAL_GPIO_WritePin(TFT_DC_PORT, TFT_DC_PIN, HAL_GPIO_PIN_SET);
+    LL_SPI_DisableDMAReq_TX(SPI1);
+    LL_SPI_SetFIFOThreshold(SPI1, LL_SPI_FIFO_THRESHOLD_1_DATA);
+    LL_SPI_SetTransferSize(SPI1, bytes);
+    LL_SPI_ClearFlag_EOT(SPI1);
+    LL_SPI_ClearFlag_TXTF(SPI1);
+    spi_dma_active = true;
+    if (HAL_DMA_StartDirectXfer_IT_Opt(&hdma_spi1_tx, (uint32_t)pixels, (uint32_t)&SPI1->TXDR,
+                                       bytes, HAL_DMA_OPT_IT_NONE) == HAL_OK)
+    {
+      LL_SPI_EnableDMAReq_TX(SPI1);
+      LL_SPI_EnableIT_EOT(SPI1);
+      LL_SPI_Enable(SPI1);
+      LL_SPI_StartMasterTransfer(SPI1);
+      return true;
+    }
+    spi_dma_active = false;
+    dma_failed = true;
+    dma_ready = false;
+  }
+
+  /* Fallback synchronous path if DMA unavailable */
   hal_spi_handle_t *spi = mx_spi1_gethandle();
   const hal_spi_fifo_threshold_t threshold = (uintptr_t)pixels % sizeof(uint32_t) == 0U
       ? HAL_SPI_FIFO_THRESHOLD_4_DATA : HAL_SPI_FIFO_THRESHOLD_1_DATA;
-  if (!tft_set_window(x, y, width, height)
-      || HAL_SPI_SetFifoThreshold(spi, threshold) != HAL_OK
-      || HAL_SPI_Transmit(spi, pixels, (uint32_t)width * height * 2U, TFT_SPI_TIMEOUT_MS) != HAL_OK
+  if (HAL_SPI_SetFifoThreshold(spi, threshold) != HAL_OK
+      || HAL_SPI_Transmit(spi, pixels, bytes, TFT_SPI_TIMEOUT_MS) != HAL_OK
       || HAL_SPI_SetFifoThreshold(spi, HAL_SPI_FIFO_THRESHOLD_1_DATA) != HAL_OK)
   {
     ui_bus_fallback = true;
     (void)tft_error();
     return false;
   }
+  return true;
+}
+
+bool tft_write_rgb565(uint16_t x, uint16_t y, uint16_t width, uint16_t height, const uint8_t *pixels)
+{
+  tft_dma_wait();
+  if (!tft_write_rgb565_async(x, y, width, height, pixels)) return false;
+  tft_dma_wait();
   return true;
 }
 
@@ -380,6 +532,7 @@ const char *tft_test_poll(void)
 
       panel_on = true;
       phase = TFT_IDLE;
+      pattern_sent_flag = true;
       const char *result = frame_messages[pattern];
       pattern = (pattern + 1U) % (sizeof(frame_messages) / sizeof(frame_messages[0]));
       return result;

@@ -6,8 +6,36 @@
 #include "astra_ui_item.h"
 #include "astra_ui_core.h"
 
-#include <stdlib.h>
 #include <string.h>
+
+/* Static zero-heap object pools for deterministic bare-metal RAM allocation. */
+enum {
+  ASTRA_POOL_LIST_MAX   = 20,
+  ASTRA_POOL_SWITCH_MAX = 12,
+  ASTRA_POOL_BUTTON_MAX = 16,
+  ASTRA_POOL_SLIDER_MAX = 24,
+  ASTRA_POOL_USER_MAX   = 16,
+};
+
+static astra_list_item_t   pool_root;
+static bool                pool_root_init;
+static astra_list_item_t   pool_list[ASTRA_POOL_LIST_MAX];
+static astra_switch_item_t pool_switch[ASTRA_POOL_SWITCH_MAX];
+static astra_button_item_t pool_button[ASTRA_POOL_BUTTON_MAX];
+static astra_slider_item_t pool_slider[ASTRA_POOL_SLIDER_MAX];
+static astra_user_item_t   pool_user[ASTRA_POOL_USER_MAX];
+static uint8_t pool_list_used, pool_switch_used, pool_button_used, pool_slider_used, pool_user_used;
+
+void astra_reset_pools(void)
+{
+  memset(&pool_root, 0, sizeof(pool_root));
+  pool_root_init = false;
+  pool_list_used = 0U;
+  pool_switch_used = 0U;
+  pool_button_used = 0U;
+  pool_slider_used = 0U;
+  pool_user_used = 0U;
+}
 
 static const void *astra_font = NULL;
 
@@ -121,24 +149,20 @@ astra_user_item_t *astra_to_user_item(astra_list_item_t *_astra_list_item)
 
 astra_list_item_t *astra_get_root_list(void)
 {
-  static astra_list_item_t *_astra_list_root_item = NULL;
-  if (_astra_list_root_item == NULL)
+  if (!pool_root_init)
   {
-    _astra_list_root_item = (astra_list_item_t *)malloc(sizeof(astra_list_item_t));
-    if (_astra_list_root_item != NULL)
-    {
-      memset(_astra_list_root_item, 0, sizeof(astra_list_item_t));
-      _astra_list_root_item->type = list_item;
-      _astra_list_root_item->content = "STM32C5";
-    }
+    memset(&pool_root, 0, sizeof(pool_root));
+    pool_root.type = list_item;
+    pool_root.content = "STM32C5";
+    pool_root_init = true;
   }
-  return _astra_list_root_item;
+  return &pool_root;
 }
 
 astra_list_item_t *astra_new_list_item(const char *_content, astra_list_item_icon_t icon)
 {
-  astra_list_item_t *_item = (astra_list_item_t *)malloc(sizeof(astra_list_item_t));
-  if (_item == NULL) return NULL;
+  if (pool_list_used >= ASTRA_POOL_LIST_MAX) return NULL;
+  astra_list_item_t *_item = &pool_list[pool_list_used++];
   memset(_item, 0, sizeof(astra_list_item_t));
   _item->type = list_item;
   _item->content = _content;
@@ -149,8 +173,8 @@ astra_list_item_t *astra_new_list_item(const char *_content, astra_list_item_ico
 
 astra_list_item_t *astra_new_switch_item(const char *_content, bool *_value, void (*_init_function)(void), void (*_exit_function)(void), astra_list_item_icon_t icon)
 {
-  astra_switch_item_t *_item = (astra_switch_item_t *)malloc(sizeof(astra_switch_item_t));
-  if (_item == NULL) return NULL;
+  if (pool_switch_used >= ASTRA_POOL_SWITCH_MAX) return NULL;
+  astra_switch_item_t *_item = &pool_switch[pool_switch_used++];
   memset(_item, 0, sizeof(astra_switch_item_t));
   _item->base_item.type = switch_item;
   _item->base_item.content = _content;
@@ -164,8 +188,8 @@ astra_list_item_t *astra_new_switch_item(const char *_content, bool *_value, voi
 
 astra_list_item_t *astra_new_button_item(const char *_content, void (*_exit_function)(void), astra_list_item_icon_t icon)
 {
-  astra_button_item_t *_item = (astra_button_item_t *)malloc(sizeof(astra_button_item_t));
-  if (_item == NULL) return NULL;
+  if (pool_button_used >= ASTRA_POOL_BUTTON_MAX) return NULL;
+  astra_button_item_t *_item = &pool_button[pool_button_used++];
   memset(_item, 0, sizeof(astra_button_item_t));
   _item->base_item.type = button_item;
   _item->base_item.content = _content;
@@ -177,8 +201,8 @@ astra_list_item_t *astra_new_button_item(const char *_content, void (*_exit_func
 
 astra_list_item_t *astra_new_slider_item(const char *_content, int16_t *_value, uint8_t _step, int16_t _min, int16_t _max, void (*_init_function)(void), void (*_exit_function)(void), astra_list_item_icon_t icon)
 {
-  astra_slider_item_t *_item = (astra_slider_item_t *)malloc(sizeof(astra_slider_item_t));
-  if (_item == NULL) return NULL;
+  if (pool_slider_used >= ASTRA_POOL_SLIDER_MAX) return NULL;
+  astra_slider_item_t *_item = &pool_slider[pool_slider_used++];
   memset(_item, 0, sizeof(astra_slider_item_t));
   _item->base_item.type = slider_item;
   _item->base_item.content = _content;
@@ -195,8 +219,8 @@ astra_list_item_t *astra_new_slider_item(const char *_content, int16_t *_value, 
 
 astra_list_item_t *astra_new_user_item(const char *_content, void (*_init_function)(void), void (*_loop_function)(void), void (*_exit_function)(void), astra_list_item_icon_t icon)
 {
-  astra_user_item_t *_item = (astra_user_item_t *)malloc(sizeof(astra_user_item_t));
-  if (_item == NULL) return NULL;
+  if (pool_user_used >= ASTRA_POOL_USER_MAX) return NULL;
+  astra_user_item_t *_item = &pool_user[pool_user_used++];
   memset(_item, 0, sizeof(astra_user_item_t));
   _item->base_item.type = user_item;
   _item->base_item.content = _content;

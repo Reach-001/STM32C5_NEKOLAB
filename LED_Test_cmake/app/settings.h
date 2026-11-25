@@ -26,6 +26,8 @@ typedef struct
 bool settings_load(app_settings_t *out);
 bool settings_save(const app_settings_t *in);
 bool settings_erase(void);
+void settings_poll(uint32_t now);
+bool settings_busy(void);
 uint16_t settings_save_count(void);
 
 #ifdef __cplusplus

@@ -37,7 +37,8 @@ USART2 使用 115200、8N1，发送命令时以 CR、LF 或 CRLF 结尾。终端
 | 命令 | 功能 |
 | --- | --- |
 | `help` | 查看命令列表 |
-| `status` | 查看整机状态 |
+| `status` | 查看整机状态（含 SPI1 DMA 状态与串口统计） |
+| `top`、`top reset` | 查看协作式调度器各任务运行次数、最近/最大耗时（µs）与 CPU 占用率，或清零统计 |
 | `uart`、`uart 1` | 列出端口或查看指定端口的引脚与统计 |
 | `uart 1 on`、`uart 1 baud 9600`、`uart 1 frame 8E1`、`uart 1 test` | 启停、调参和试发，与屏幕共享端口状态 |
 | `adc read` | 采样 PA2 |
@@ -57,11 +58,22 @@ USART2 使用 115200、8N1，发送命令时以 CR、LF 或 CRLF 结尾。终端
 
 - 保存内容：PWM 开关/频率/占空比、蜂鸣器音调/音阶/自定义频率/音量/开机音效预设、RGB 颜色/亮度，以及 USART1/UART4/UART5 的开关、波特率与帧格式。
 - 磨损均衡与校验：每条记录 32 字节（2 个 128-bit 四字），带 Magic、版本号、递增序号与 CRC32；顺序追加写满 256 槽后再整页擦除，内容未变时跳过写入。
-- 触发时机：菜单中确认保存或切换开关时立即落盘；通过串口终端修改参数后约 2 秒自动落盘；固件烧录只擦除 Bank 1，重烧固件后已保存参数仍会保留。
+- 触发时机：菜单中确认保存或切换开关时立即发起非阻塞落盘；通过串口终端修改参数后约 2 秒自动落盘；固件烧录只擦除 Bank 1，重烧固件后已保存参数仍会保留。
+- 非阻塞 RWW 状态机：利用 STM32C542 双 Bank Read-While-Write 特性，主程序运行在 Bank 1 时对 Bank 2 Page 15 的擦除和四字编程由 `settings_poll()` 非阻塞推进，不阻塞 UI 动画与串口响应。
+
+## 裸机多任务架构与低功耗调度
+
+- **协作式任务调度器 + DWT 性能剖析**（[scheduler.c](../app/scheduler.c)、[main.c](../main.c)）：主循环按任务表调度 `heartbeat`（500 ms）、`input`（5 ms）、`console`、`uart_dbg`、`device`、`display` 六个协作式任务，使用 Cortex-M33 `DWT->CYCCNT` 精确统计每个任务的执行次数、单次/峰值耗时（µs）与 CPU%，可通过串口 `top` / `top reset` 实时观测。
+- **全链路消除阻塞热点**：
+  - **SPI1 TX DMA + 双缓冲乒乓刷屏**（[tft_test.c](../tft_test.c)、[ui.c](../app/ui.c)）：使用 `LPDMA1_CH0` 异步搬运 8 行 RGB565 条带、`SPI1_IRQHandler`（`EOT`）通知传输完成；DMA 后台搬运条带 N 时 CPU 并行渲染条带 N+1。
+  - **非阻塞 RGB / ADC / Flash**：WS2812/XL-1615 使用 DWT 计数满足 250 µs 帧间锁存，移除 `HAL_Delay(1)`；ADC1 采用 `StartConv` + `EOC` 非阻塞轮询；Bank 2 Flash 采用 RWW 非阻塞状态机。
+- **事件队列与显示归属仲裁**：按键、编码器与串口 `ui` 命令统一通过 16 槽环形事件队列 `ui_post_event()` 投递；显示总线由 `disp_owner_t` 状态机在 UI / Pattern / Probe / Measure 间显式仲裁。
+- **零堆动态内存（Astra Lite 静态对象池）**：[astra_ui_item.c](../third_party/astra_lite/astra_ui_item.c) 使用编译期定长对象池彻底移除菜单树 `malloc()`，链接脚本将 `HEAP_SIZE` 收敛至 `0x400`。
+- **硬件看门狗与 `__WFI()` 智能空闲休眠**：启用约 3 s 超时的 `IWDG`（通过 `DBGMCU` 在 SWD 调试暂停时自动冻结），所有任务无即时 CPU 工作时进入 `__WFI()`，由 SysTick、USART2、EXTI 或 SPI1/LPDMA1 中断零延迟唤醒。
 
 ## 渲染与主机端测试
 
-- 绘图层使用 U8g2 240×135 1-bit 帧缓冲 + 8×4 前景色调网格，按最多 8 行条带做增量脏区比对，仅通过 48 MHz SPI1 发送有变化的矩形区域（初始化及诊断使用 9 MHz）。接线与驱动细节见 [TFT 屏幕接线与驱动](TFT_屏幕接线与驱动.md)。
+- 绘图层使用 U8g2 240×135 1-bit 帧缓冲 + 8×4 前景色调网格，按最多 8 行条带做增量脏区比对，通过 48 MHz SPI1 + `LPDMA1_CH0` 双缓冲异步仅发送有变化的矩形区域（初始化及诊断使用 9 MHz）。接线与驱动细节见 [TFT 屏幕接线与驱动](TFT_屏幕接线与驱动.md)。
 - 字体使用 `u8g2_font_10x20_mr`（菜单、弹窗与正文）与 `u8g2_font_helvB14_tr`（页面标题与大字数值）。
 - 主机端回归测试覆盖菜单导航、首尾循环、开关切换、滑块确认与取消回滚、Info Bar / Pop-Up 生命周期、沙漏幕布转场、相机滚屏、待机页退出/重入以及全屏/隔行帧率测试。在 `LED_Test_cmake` 目录运行：
 
