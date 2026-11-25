@@ -26,14 +26,17 @@ typedef enum {
   DEVICE_UART_TEST,
   DEVICE_BUZZER_TONE,
   DEVICE_BUZZER_VOLUME,
-  DEVICE_RGB_BRIGHTNESS
+  DEVICE_RGB_BRIGHTNESS,
+  DEVICE_PWM_FREQ
 } device_action_t;
 
 typedef struct {
   bool adc_ready, adc_valid, pwm_ready, pwm_on, buzzer_ready, rgb_ready;
   uint16_t adc_raw, adc_mv;
+  uint32_t pwm_freq_hz;
+  uint16_t buzzer_custom_hz;
   uint8_t rgb_index, rgb_brightness, pwm_duty;
-  uint8_t buzzer_tone, buzzer_volume;
+  uint8_t buzzer_tone, buzzer_note, buzzer_volume;
   uint32_t adc_sample_at;
 } device_state_t;
 
@@ -44,7 +47,17 @@ typedef struct {
   bool success;
 } device_event_t;
 
-enum { DEVICE_BUZZER_TONE_COUNT = 3 };
+enum {
+  DEVICE_BUZZER_TONE_LOW = 0,
+  DEVICE_BUZZER_TONE_MID = 1,
+  DEVICE_BUZZER_TONE_HIGH = 2,
+  DEVICE_BUZZER_TONE_NOTE = 3,
+  DEVICE_BUZZER_TONE_CUSTOM = 4,
+  DEVICE_BUZZER_TONE_COUNT = 5,
+  DEVICE_BUZZER_NOTE_COUNT = 7,
+  DEVICE_BUZZER_HZ_MIN = 200,
+  DEVICE_BUZZER_HZ_MAX = 8000,
+};
 
 typedef struct {
   const char *name;
@@ -52,14 +65,20 @@ typedef struct {
 } device_buzzer_tone_t;
 
 extern const device_buzzer_tone_t device_buzzer_tones[DEVICE_BUZZER_TONE_COUNT];
+extern const device_buzzer_tone_t device_buzzer_notes[DEVICE_BUZZER_NOTE_COUNT];
 
 void device_init(void);
 void device_poll(uint32_t now);
 const device_state_t *device_state(void);
 bool device_execute(device_action_t action);
 bool device_set_pwm_duty(uint8_t duty);
+bool device_set_pwm_freq(uint32_t freq_hz);
 bool device_set_buzzer_tone(unsigned tone);
+bool device_set_buzzer_note(unsigned note);
+bool device_set_buzzer_custom_hz(uint16_t freq_hz);
+uint16_t device_buzzer_frequency_hz(void);
 bool device_set_buzzer_volume(uint8_t volume);
+bool device_set_rgb_color(unsigned index);
 bool device_set_rgb_brightness(uint8_t brightness);
 const char *device_rgb_name(unsigned index);
 void device_record(device_action_t action, bool success, int value);

@@ -129,7 +129,7 @@ astra_list_item_t *astra_get_root_list(void)
     {
       memset(_astra_list_root_item, 0, sizeof(astra_list_item_t));
       _astra_list_root_item->type = list_item;
-      _astra_list_root_item->content = "root";
+      _astra_list_root_item->content = "STM32C5";
     }
   }
   return _astra_list_root_item;
@@ -224,6 +224,18 @@ void astra_slider_set_change_callback(astra_list_item_t *_item, void (*_change_f
     astra_to_slider_item(_item)->change_function = _change_function;
 }
 
+void astra_slider_set_formatter(astra_list_item_t *_item, void (*_format_function)(int16_t value, char *buf, size_t size))
+{
+  if (_item != NULL && _item->type == slider_item)
+    astra_to_slider_item(_item)->format_function = _format_function;
+}
+
+void astra_slider_set_accel(astra_list_item_t *_item, bool enabled)
+{
+  if (_item != NULL && _item->type == slider_item)
+    astra_to_slider_item(_item)->accel_enabled = enabled;
+}
+
 astra_selector_t astra_selector = {0};
 
 astra_selector_t *astra_get_selector(void)
@@ -258,6 +270,35 @@ bool astra_bind_item_to_selector(astra_list_item_t *_item)
 
 bool astra_refresh_list_value = true;
 
+static uint32_t slider_last_tick;
+static int8_t slider_last_dir;
+
+static int32_t compute_slider_delta(const astra_slider_item_t *slider, int8_t dir)
+{
+  const uint32_t now = get_ticks();
+  int32_t mult = 1;
+  if (slider->accel_enabled && slider_last_dir == dir)
+  {
+    const uint32_t dt = now - slider_last_tick;
+    const int32_t span = (int32_t)slider->value_max - (int32_t)slider->value_min;
+    if (span > 200)
+    {
+      if (dt < 50U)       mult = 200;
+      else if (dt < 90U)  mult = 50;
+      else if (dt < 145U) mult = 10;
+    }
+    else
+    {
+      if (dt < 45U)       mult = 10;
+      else if (dt < 85U)  mult = 5;
+      else if (dt < 145U) mult = 2;
+    }
+  }
+  slider_last_tick = now;
+  slider_last_dir = dir;
+  return (int32_t)slider->value_step * mult;
+}
+
 void astra_selector_go_next_item(void)
 {
   if (!in_astra || astra_selector.selected_item == NULL || !astra_exit_animation_finished) return;
@@ -265,7 +306,7 @@ void astra_selector_go_next_item(void)
   if (astra_selector.selected_item->type == slider_item && astra_to_slider_item(astra_selector.selected_item)->is_confirmed)
   {
     astra_slider_item_t *_slider = astra_to_slider_item(astra_selector.selected_item);
-    int32_t next = (int32_t)(*_slider->value) + _slider->value_step;
+    int32_t next = (int32_t)(*_slider->value) + compute_slider_delta(_slider, 1);
     if (next > _slider->value_max) next = _slider->value_max;
     *_slider->value = (int16_t)next;
     if (_slider->change_function != NULL) _slider->change_function();
@@ -297,7 +338,7 @@ void astra_selector_go_prev_item(void)
   if (astra_selector.selected_item->type == slider_item && astra_to_slider_item(astra_selector.selected_item)->is_confirmed)
   {
     astra_slider_item_t *_slider = astra_to_slider_item(astra_selector.selected_item);
-    int32_t prev = (int32_t)(*_slider->value) - _slider->value_step;
+    int32_t prev = (int32_t)(*_slider->value) - compute_slider_delta(_slider, -1);
     if (prev < _slider->value_min) prev = _slider->value_min;
     *_slider->value = (int16_t)prev;
     if (_slider->change_function != NULL) _slider->change_function();
@@ -358,6 +399,7 @@ void astra_selector_jump_to_selected_item(void)
   if (astra_selector.selected_item->type == slider_item)
   {
     astra_slider_item_t *_slider = astra_to_slider_item(astra_selector.selected_item);
+    slider_last_dir = 0;
     if (!_slider->is_confirmed)
     {
       _slider->is_confirmed = true;
@@ -374,7 +416,7 @@ void astra_selector_jump_to_selected_item(void)
   astra_refresh_list_value = true;
 
   for (uint8_t i = 0; i < astra_selector.selected_item->child_num; i++)
-    astra_selector.selected_item->child_list_item[i]->y_list_item = 0.0f;
+    astra_selector.selected_item->child_list_item[i]->y_list_item = (float)LIST_INFO_BAR_HEIGHT;
 
   astra_selector.selected_index = 0;
   astra_selector.selected_item = astra_selector.selected_item->child_list_item[0];
@@ -418,7 +460,7 @@ void astra_selector_exit_current_item(void)
   if (grandparent == NULL) return;
 
   for (uint8_t i = 0; i < grandparent->child_num; i++)
-    grandparent->child_list_item[i]->y_list_item = 0.0f;
+    grandparent->child_list_item[i]->y_list_item = (float)LIST_INFO_BAR_HEIGHT;
 
   uint8_t _temp_index = 0;
   for (uint8_t i = 0; i < grandparent->child_num; i++)

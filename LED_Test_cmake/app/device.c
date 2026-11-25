@@ -15,7 +15,22 @@ enum {
 };
 
 const device_buzzer_tone_t device_buzzer_tones[DEVICE_BUZZER_TONE_COUNT] = {
-  {"Low", 2600}, {"Mid", BUZZER_FREQUENCY_HZ}, {"High", 5400},
+  {"Low", 2600},
+  {"Mid", BUZZER_FREQUENCY_HZ},
+  {"High", 5400},
+  {"Do-Si", 2093},
+  {"Custom", BUZZER_FREQUENCY_HZ},
+};
+
+/* C7..B7 sits cleanly inside the onboard buzzer's 2-4 kHz resonance band. */
+const device_buzzer_tone_t device_buzzer_notes[DEVICE_BUZZER_NOTE_COUNT] = {
+  {"Do", 2093},
+  {"Re", 2349},
+  {"Mi", 2637},
+  {"Fa", 2794},
+  {"Sol", 3136},
+  {"La", 3520},
+  {"Si", 3951},
 };
 
 static device_state_t state;
@@ -129,6 +144,15 @@ static void stop_beep(void)
   beeping = false;
 }
 
+uint16_t device_buzzer_frequency_hz(void)
+{
+  if (state.buzzer_tone == DEVICE_BUZZER_TONE_NOTE)
+    return device_buzzer_notes[state.buzzer_note < DEVICE_BUZZER_NOTE_COUNT ? state.buzzer_note : 0U].frequency_hz;
+  if (state.buzzer_tone == DEVICE_BUZZER_TONE_CUSTOM)
+    return state.buzzer_custom_hz >= DEVICE_BUZZER_HZ_MIN ? state.buzzer_custom_hz : BUZZER_FREQUENCY_HZ;
+  return device_buzzer_tones[state.buzzer_tone < DEVICE_BUZZER_TONE_COUNT ? state.buzzer_tone : 1U].frequency_hz;
+}
+
 static void play_beep(void)
 {
   if (state.buzzer_volume == 0U)
@@ -137,7 +161,7 @@ static void play_beep(void)
     return;
   }
 
-  const uint32_t frequency = device_buzzer_tones[state.buzzer_tone].frequency_hz;
+  const uint32_t frequency = device_buzzer_frequency_hz();
   const uint32_t period = (PWM_COUNTER_HZ + frequency / 2U) / frequency;
   const uint32_t pulse = (period * state.buzzer_volume + 100U) / 200U;
 
@@ -175,8 +199,11 @@ void device_init(void)
   HAL_RCC_TIM12_EnableClock();
   state.buzzer_ready = pwm_init(TIM2, BUZZER_FREQUENCY_HZ, BUZZER_PORT, BUZZER_PIN, HAL_GPIO_AF1_TIM2_CH2);
   state.pwm_ready = pwm_init(TIM12, TEST_PWM_FREQUENCY_HZ, PWM_PORT, PWM_PIN, HAL_GPIO_AF2_TIM12_CH2);
+  state.pwm_freq_hz = TEST_PWM_FREQUENCY_HZ;
   state.pwm_duty = 50U;
-  state.buzzer_tone = 1U;
+  state.buzzer_tone = DEVICE_BUZZER_TONE_MID;
+  state.buzzer_note = 0U;
+  state.buzzer_custom_hz = BUZZER_FREQUENCY_HZ;
   state.buzzer_volume = 60U;
   state.rgb_brightness = 10U;
   state.adc_ready = adc_init();
@@ -230,15 +257,18 @@ const char *device_action_name(device_action_t action)
   static const char *const names[] = {
     "BOOT", "ADC", "PWM ON", "PWM OFF", "PWM", "BEEP", "RGB", "FLASH",
     "TFT PATTERN", "TFT PROBE", "TFT PINS", "UART ERROR", "PWM DUTY", "UART CONFIG", "UART TEST",
-    "BUZZER TONE", "BUZZER VOL", "RGB LEVEL"
+    "BUZZER TONE", "BUZZER VOL", "RGB LEVEL", "PWM FREQ"
   };
   return (unsigned)action < sizeof(names)/sizeof(names[0]) ? names[action] : "UNKNOWN";
 }
 
 static void apply_pwm(void)
 {
-  LL_TIM_OC_SetCompareCH2(TIM12, state.pwm_on ?
-                         PWM_COUNTER_HZ / TEST_PWM_FREQUENCY_HZ * state.pwm_duty / 100U : 0U);
+  const uint32_t freq = state.pwm_freq_hz ? state.pwm_freq_hz : TEST_PWM_FREQUENCY_HZ;
+  const uint32_t period = (PWM_COUNTER_HZ + freq / 2U) / freq;
+  LL_TIM_SetAutoReload(TIM12, period > 1U ? period - 1U : 1U);
+  LL_TIM_OC_SetCompareCH2(TIM12, state.pwm_on ? (period * state.pwm_duty / 100U) : 0U);
+  LL_TIM_GenerateEvent_UPDATE(TIM12);
 }
 
 bool device_set_pwm_duty(uint8_t duty)
@@ -256,6 +286,21 @@ bool device_set_pwm_duty(uint8_t duty)
   return true;
 }
 
+bool device_set_pwm_freq(uint32_t freq_hz)
+{
+  if (!state.pwm_ready || freq_hz < 100U || freq_hz > 50000U)
+  {
+    return false;
+  }
+  if (state.pwm_freq_hz != freq_hz)
+  {
+    state.pwm_freq_hz = freq_hz;
+    apply_pwm();
+    device_record(DEVICE_PWM_FREQ, true, (int)freq_hz);
+  }
+  return true;
+}
+
 bool device_set_buzzer_tone(unsigned tone)
 {
   if (!state.buzzer_ready || tone >= DEVICE_BUZZER_TONE_COUNT)
@@ -265,7 +310,37 @@ bool device_set_buzzer_tone(unsigned tone)
   if (state.buzzer_tone != tone)
   {
     state.buzzer_tone = (uint8_t)tone;
-    device_record(DEVICE_BUZZER_TONE, true, device_buzzer_tones[tone].frequency_hz);
+    device_record(DEVICE_BUZZER_TONE, true, device_buzzer_frequency_hz());
+  }
+  return true;
+}
+
+bool device_set_buzzer_note(unsigned note)
+{
+  if (!state.buzzer_ready || note >= DEVICE_BUZZER_NOTE_COUNT)
+  {
+    return false;
+  }
+  if (state.buzzer_note != note || state.buzzer_tone != DEVICE_BUZZER_TONE_NOTE)
+  {
+    state.buzzer_note = (uint8_t)note;
+    state.buzzer_tone = DEVICE_BUZZER_TONE_NOTE;
+    device_record(DEVICE_BUZZER_TONE, true, device_buzzer_frequency_hz());
+  }
+  return true;
+}
+
+bool device_set_buzzer_custom_hz(uint16_t freq_hz)
+{
+  if (!state.buzzer_ready || freq_hz < DEVICE_BUZZER_HZ_MIN || freq_hz > DEVICE_BUZZER_HZ_MAX)
+  {
+    return false;
+  }
+  if (state.buzzer_custom_hz != freq_hz || state.buzzer_tone != DEVICE_BUZZER_TONE_CUSTOM)
+  {
+    state.buzzer_custom_hz = freq_hz;
+    state.buzzer_tone = DEVICE_BUZZER_TONE_CUSTOM;
+    device_record(DEVICE_BUZZER_TONE, true, freq_hz);
   }
   return true;
 }
@@ -281,6 +356,21 @@ bool device_set_buzzer_volume(uint8_t volume)
     state.buzzer_volume = volume;
     if (volume == 0U && beeping) stop_beep();
     device_record(DEVICE_BUZZER_VOLUME, true, volume);
+  }
+  return true;
+}
+
+bool device_set_rgb_color(unsigned index)
+{
+  if (!state.rgb_ready || index >= RGB_COLOR_COUNT)
+  {
+    return false;
+  }
+  if (state.rgb_index != index)
+  {
+    state.rgb_index = (uint8_t)index;
+    rgb_show();
+    device_record(DEVICE_RGB_NEXT, true, (int)index);
   }
   return true;
 }

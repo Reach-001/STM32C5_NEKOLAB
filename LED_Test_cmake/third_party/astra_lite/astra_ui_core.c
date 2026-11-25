@@ -94,6 +94,9 @@ void astra_refresh_camera_position(void)
   if (astra_camera.selector->y_selector_trg + astra_camera.y_camera_trg < LIST_FONT_TOP_MARGIN)
     astra_camera.y_camera_trg = (float)LIST_FONT_TOP_MARGIN - astra_camera.selector->y_selector_trg;
 
+  if (astra_camera.y_camera_trg > 0.0f)
+    astra_camera.y_camera_trg = 0.0f;
+
   astra_animation(&astra_camera.x_camera, astra_camera.x_camera_trg, 95.5f);
   astra_animation(&astra_camera.y_camera, astra_camera.y_camera_trg, 95.5f);
 }
@@ -110,11 +113,12 @@ void astra_init_list(void)
   if (root == NULL || root->child_num == 0) return;
 
   for (uint8_t i = 0; i < root->child_num; i++)
-    root->child_list_item[i]->y_list_item = 0.0f;
+    root->child_list_item[i]->y_list_item = (float)LIST_INFO_BAR_HEIGHT;
 
   astra_selector.selected_index = 0;
   astra_selector.selected_item = root->child_list_item[0];
   astra_selector.y_selector = (float)OLED_HEIGHT;
+  astra_selector.y_selector_trg = (float)LIST_FONT_TOP_MARGIN;
   astra_selector.h_selector = (float)OLED_HEIGHT;
   astra_camera.x_camera = 0.0f;
   astra_camera.x_camera_trg = 0.0f;
@@ -154,7 +158,7 @@ void astra_refresh_selector_position(void)
   }
   else
   {
-    int16_t w = 14 + oled_get_UTF8_width(astra_selector.selected_item->content) + 6;
+    int16_t w = 16 + oled_get_UTF8_width(astra_selector.selected_item->content) + 6;
     if (w > OLED_WIDTH - LIST_ITEM_LEFT_MARGIN - 18)
       w = OLED_WIDTH - LIST_ITEM_LEFT_MARGIN - 18;
     astra_selector.w_selector_trg = (float)w;
@@ -217,9 +221,9 @@ void astra_ui_main_core(void)
   }
   else
   {
-    astra_refresh_camera_position();
     astra_refresh_main_core_position();
     astra_refresh_selector_position();
+    astra_refresh_camera_position();
     astra_draw_list();
   }
 

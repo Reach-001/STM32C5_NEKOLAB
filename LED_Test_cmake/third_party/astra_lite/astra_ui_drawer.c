@@ -11,7 +11,7 @@
 
 uint8_t astra_exit_animation_status = 0;
 
-static float scrollbar_y = 5.0f;
+static float scrollbar_y = (float)(LIST_INFO_BAR_HEIGHT + 5);
 
 void astra_draw_exit_animation(void)
 {
@@ -255,51 +255,39 @@ void astra_draw_pop_up(void)
 void astra_draw_list_appearance(void)
 {
   if (astra_selector.selected_item == NULL || astra_selector.selected_item->parent == NULL) return;
-  const uint8_t count = astra_selector.selected_item->parent->child_num;
+  astra_list_item_t *parent = astra_selector.selected_item->parent;
+  const uint8_t count = parent->child_num;
   if (count == 0) return;
 
+  /* Top header bar: primary title ("STM32C5" at root, submenu title inside submenus) + divider line */
+  const astra_tone_t header_tone = (parent->layer == 0) ? ASTRA_TONE_BLUE : astra_selector.selected_item->tone;
+  oled_set_draw_color(0);
+  oled_draw_box(0, 0, OLED_WIDTH, LIST_INFO_BAR_HEIGHT);
+  astra_driver_set_accent(0, 0, OLED_WIDTH, LIST_INFO_BAR_HEIGHT, header_tone);
   oled_set_draw_color(1);
-  astra_driver_set_accent(0, 0, OLED_WIDTH - 6, 4, ASTRA_TONE_SLATE);
+  astra_set_font(u8g2_font_helvB14_tr);
+  oled_draw_UTF8(LIST_ITEM_LEFT_MARGIN, 18, parent->content != NULL ? parent->content : "STM32C5");
+  oled_draw_H_line(0, (int16_t)(LIST_INFO_BAR_HEIGHT - 2), OLED_WIDTH);
+  astra_set_font(u8g2_font_my_chinese);
 
-  /* Top decorative fading dither bar scaled across OLED_WIDTH */
-  const int16_t bar_end = OLED_WIDTH - 8;
-  const int16_t solid_end = bar_end / 2;
-  const int16_t d2_end = solid_end + (bar_end - solid_end) * 5 / 10;
-  const int16_t d3_end = solid_end + (bar_end - solid_end) * 8 / 10;
-
-  oled_draw_H_line(0, 0, solid_end);
-  oled_draw_H_line(0, 1, (int16_t)(solid_end - 1));
-  for (int16_t i = solid_end; i < d2_end; i += 2)
-  {
-    oled_draw_pixel(i, 0);
-    oled_draw_pixel((int16_t)(i + 1), 1);
-  }
-  for (int16_t i = d2_end; i < d3_end; i += 3)
-  {
-    oled_draw_pixel(i, 0);
-    oled_draw_pixel((int16_t)(i + 1), 1);
-  }
-  for (int16_t i = d3_end; i < bar_end; i += 5)
-  {
-    oled_draw_pixel(i, 0);
-    oled_draw_pixel((int16_t)(i + 2), 1);
-  }
-
-  /* Right-side scrollbar */
-  astra_driver_set_accent(OLED_WIDTH - 8, 0, 8, OLED_HEIGHT, ASTRA_TONE_SLATE);
-  oled_draw_V_line(OLED_WIDTH - 5, 0, OLED_HEIGHT);
-  oled_draw_V_line(OLED_WIDTH - 1, 0, OLED_HEIGHT);
+  /* Right-side scrollbar below the header bar */
+  const int16_t bar_top = LIST_INFO_BAR_HEIGHT;
+  const int16_t bar_h = (int16_t)(OLED_HEIGHT - bar_top);
+  astra_driver_set_accent(OLED_WIDTH - 8, bar_top, 8, bar_h, ASTRA_TONE_SLATE);
+  oled_draw_V_line(OLED_WIDTH - 5, bar_top, bar_h);
+  oled_draw_V_line(OLED_WIDTH - 1, bar_top, bar_h);
 
   /* Smoothly animated scrollbar thumb */
-  const float track_h = (float)(SCREEN_HEIGHT - 10);
+  const float track_top = (float)(bar_top + 5);
+  const float track_h = (float)(bar_h - 10);
   const float part_h = track_h / (float)count;
-  const float thumb_y_trg = 5.0f + (float)astra_selector.selected_index * part_h;
+  const float thumb_y_trg = track_top + (float)astra_selector.selected_index * part_h;
   astra_animation(&scrollbar_y, thumb_y_trg, 95.0f);
 
   int16_t thumb_h = (int16_t)ceilf(part_h);
   if (thumb_h < 6) thumb_h = 6;
   int16_t thumb_y = (int16_t)lroundf(scrollbar_y);
-  if (thumb_y < 5) thumb_y = 5;
+  if (thumb_y < bar_top + 5) thumb_y = (int16_t)(bar_top + 5);
   if (thumb_y + thumb_h > OLED_HEIGHT - 5) thumb_y = (int16_t)(OLED_HEIGHT - 5 - thumb_h);
 
   oled_draw_box(OLED_WIDTH - 4, thumb_y, 3, thumb_h);
@@ -316,11 +304,11 @@ void astra_draw_list_appearance(void)
 
   /* Top and bottom arrow endcaps */
   oled_set_draw_color(1);
-  oled_draw_box(OLED_WIDTH - 4, 0, 3, 4);
+  oled_draw_box(OLED_WIDTH - 4, bar_top, 3, 4);
   oled_draw_box(OLED_WIDTH - 4, OLED_HEIGHT - 4, 3, 4);
   oled_set_draw_color(0);
-  oled_draw_H_line(OLED_WIDTH - 4, 2, 3);
-  oled_draw_pixel(OLED_WIDTH - 3, 1);
+  oled_draw_H_line(OLED_WIDTH - 4, (int16_t)(bar_top + 2), 3);
+  oled_draw_pixel(OLED_WIDTH - 3, (int16_t)(bar_top + 1));
   oled_draw_H_line(OLED_WIDTH - 4, OLED_HEIGHT - 3, 3);
   oled_draw_pixel(OLED_WIDTH - 3, OLED_HEIGHT - 2);
   oled_set_draw_color(1);
@@ -364,31 +352,34 @@ void astra_draw_list_item(void)
 
     /* Item label */
     astra_set_font(u8g2_font_my_chinese);
-    oled_draw_UTF8((int16_t)(x_item + 14), y_base, item->content);
+    oled_draw_UTF8((int16_t)(x_item + 16), y_base, item->content);
 
     /* Right-side widget indicator */
     if (item->type == switch_item)
     {
       astra_switch_item_t *sw = astra_to_switch_item(item);
-      const int16_t sx = OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN - 12;
-      const int16_t sy = (int16_t)(y_mid - 4);
-      oled_draw_frame(sx, sy, 15, 9);
+      const int16_t sx = OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN - 14;
+      const int16_t sy = (int16_t)(y_mid - 5);
+      oled_draw_frame(sx, sy, 17, 11);
       if (*(sw->value))
       {
-        oled_draw_box((int16_t)(sx + 8), (int16_t)(sy + 2), 5, 5);
-        oled_draw_pixel((int16_t)(sx + 3), (int16_t)(sy + 4));
+        oled_draw_box((int16_t)(sx + 10), (int16_t)(sy + 2), 5, 7);
+        oled_draw_pixel((int16_t)(sx + 4), (int16_t)(sy + 5));
       }
       else
       {
-        oled_draw_box((int16_t)(sx + 2), (int16_t)(sy + 2), 5, 5);
-        oled_draw_pixel((int16_t)(sx + 11), (int16_t)(sy + 4));
+        oled_draw_box((int16_t)(sx + 2), (int16_t)(sy + 2), 5, 7);
+        oled_draw_pixel((int16_t)(sx + 12), (int16_t)(sy + 5));
       }
     }
     else if (item->type == slider_item)
     {
       astra_slider_item_t *sl = astra_to_slider_item(item);
-      char val_str[12];
-      snprintf(val_str, sizeof(val_str), "%d", (int)(*sl->value));
+      char val_str[16];
+      if (sl->format_function != NULL)
+        sl->format_function(*sl->value, val_str, sizeof(val_str));
+      else
+        snprintf(val_str, sizeof(val_str), "%d", (int)(*sl->value));
       const int16_t vw = oled_get_str_width(val_str);
       const int16_t vx = (int16_t)(OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN - vw + 2);
 
@@ -489,7 +480,10 @@ void astra_draw_selector(void)
   {
     tone = ASTRA_TONE_AMBER;
   }
-  astra_driver_set_accent(x, y, (int16_t)(w + 10), h, tone);
+  const int16_t accent_top = (y < LIST_INFO_BAR_HEIGHT) ? LIST_INFO_BAR_HEIGHT : y;
+  const int16_t accent_h = (int16_t)((y + h) - accent_top);
+  if (accent_h > 0)
+    astra_driver_set_accent(x, accent_top, (int16_t)(w + 10), accent_h, tone);
 
   /* Signature Astra Lite XOR highlight box */
   oled_set_draw_color(2);
@@ -519,7 +513,9 @@ void astra_draw_widget(void)
 
 void astra_draw_list(void)
 {
-  astra_draw_list_appearance();
+  u8g2_SetClipWindow(&astra_u8g2, 0, LIST_INFO_BAR_HEIGHT, OLED_WIDTH - 6, OLED_HEIGHT);
   astra_draw_list_item();
   astra_draw_selector();
+  u8g2_SetMaxClipWindow(&astra_u8g2);
+  astra_draw_list_appearance();
 }

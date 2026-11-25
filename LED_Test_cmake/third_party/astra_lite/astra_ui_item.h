@@ -9,6 +9,7 @@
 #include "astra_ui_draw_driver.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -21,8 +22,8 @@ extern bool astra_exit_animation_finished;
 extern bool astra_refresh_list_value;
 
 /*** 信息栏 ***/
-#define INFO_BAR_HEIGHT 20
-#define INFO_BAR_OFFSET 18
+#define INFO_BAR_HEIGHT 24
+#define INFO_BAR_OFFSET 20
 #define ASTRA_TEXT_MAX  64
 
 typedef struct astra_info_bar_t
@@ -42,8 +43,8 @@ extern void astra_push_info_bar(const char *_content, const uint16_t _span);
 /*** 信息栏 ***/
 
 /*** 弹窗 ***/
-#define POP_UP_HEIGHT 28
-#define POP_UP_OFFSET 22
+#define POP_UP_HEIGHT 32
+#define POP_UP_OFFSET 24
 
 typedef struct astra_pop_up_t
 {
@@ -66,13 +67,13 @@ extern void astra_push_pop_up(const char *_content, const uint16_t _span);
 #define MAX_LIST_LAYER         10
 #define SCREEN_HEIGHT          OLED_HEIGHT
 #define SCREEN_WIDTH           OLED_WIDTH
-#define LIST_ITEM_SPACING      20
-#define SELECTOR_HEIGHT        18
+#define LIST_ITEM_SPACING      26
+#define SELECTOR_HEIGHT        22
 #define LIST_ITEM_OFFSET       8
 #define LIST_ITEM_LEFT_MARGIN  6
 #define LIST_ITEM_RIGHT_MARGIN 22
-#define LIST_INFO_BAR_HEIGHT   4
-#define LIST_FONT_TOP_MARGIN   6
+#define LIST_INFO_BAR_HEIGHT   24
+#define LIST_FONT_TOP_MARGIN   27
 
 typedef enum
 {
@@ -133,12 +134,14 @@ typedef struct astra_slider_item_t
   int16_t *value;
   int16_t value_backup;
   bool is_confirmed;
+  bool accel_enabled;
   uint8_t value_step;
   int16_t value_max;
   int16_t value_min;
   void (*init_function)(void);
   void (*exit_function)(void);
   void (*change_function)(void); /* Optional live callback on increment/decrement/cancel. */
+  void (*format_function)(int16_t value, char *buf, size_t size); /* Optional custom display formatter. */
 } astra_slider_item_t;
 
 typedef struct astra_user_item_t
@@ -171,6 +174,8 @@ extern astra_list_item_t *astra_new_user_item(const char *_content, void (*_init
 extern void astra_item_set_tone(astra_list_item_t *_item, astra_tone_t tone);
 extern void astra_item_set_badge(astra_list_item_t *_item, const char *badge);
 extern void astra_slider_set_change_callback(astra_list_item_t *_item, void (*_change_function)(void));
+extern void astra_slider_set_formatter(astra_list_item_t *_item, void (*_format_function)(int16_t value, char *buf, size_t size));
+extern void astra_slider_set_accel(astra_list_item_t *_item, bool enabled);
 
 extern bool astra_push_item_to_list(astra_list_item_t *_parent, astra_list_item_t *_child);
 /*** 列表项 ***/

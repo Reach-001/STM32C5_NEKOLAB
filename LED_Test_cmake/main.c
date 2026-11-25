@@ -26,8 +26,8 @@
 #include <string.h>
 
 enum {
-  HEARTBEAT_MS = 500, DEBOUNCE_MS = 20, LONG_PRESS_MS = 550, PATTERN_HOLD_MS = 1250,
-  ENCODER_STEP_MS = 50, ENCODER_BACKLOG_MAX = 4,
+  HEARTBEAT_MS = 500, DEBOUNCE_MS = 20, PATTERN_HOLD_MS = 1250,
+  ENCODER_STEP_MS = 20, ENCODER_BACKLOG_MAX = 10,
 };
 
 static uint8_t encoder_last_phase;
@@ -47,8 +47,7 @@ static void encoder_discard(void)
 typedef struct
 {
   uint32_t changed_at;
-  uint32_t pressed_at;
-  bool raw, down, held;
+  bool raw, down;
 } button_t;
 
 static void poll_button(button_t *button, bool raw, uint32_t now, bool back_key)
@@ -63,25 +62,9 @@ static void poll_button(button_t *button, bool raw, uint32_t now, bool back_key)
     button->down = raw;
     if (raw)
     {
-      button->pressed_at = now;
-      button->held = false;
       encoder_discard();
-      if (back_key)
-      {
-        ui_input(UI_BACK);
-      }
+      ui_input(back_key ? UI_BACK : UI_ENTER);
     }
-    else if (!back_key && !button->held)
-    {
-      encoder_discard();
-      ui_input(UI_ENTER);
-    }
-  }
-  if (!back_key && button->down && raw && !button->held && now - button->pressed_at >= LONG_PRESS_MS)
-  {
-    button->held = true;
-    encoder_discard();
-    ui_input(UI_BACK);
   }
 }
 

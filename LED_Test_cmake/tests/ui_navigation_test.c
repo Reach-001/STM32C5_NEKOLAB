@@ -26,10 +26,13 @@ static device_state_t sample = {
   .rgb_ready = true,
   .adc_raw = 409,
   .adc_mv = 329,
+  .pwm_freq_hz = 1000,
+  .buzzer_custom_hz = 4000,
   .rgb_index = 0,
   .rgb_brightness = 10,
   .pwm_duty = 50,
   .buzzer_tone = 1,
+  .buzzer_note = 0,
   .buzzer_volume = 60,
   .adc_sample_at = 100
 };
@@ -41,7 +44,11 @@ static unsigned tft_pattern_calls;
 static unsigned uart_tx_calls;
 
 const device_buzzer_tone_t device_buzzer_tones[DEVICE_BUZZER_TONE_COUNT] = {
-  {"Low", 2600}, {"Mid", 4000}, {"High", 5400}
+  {"Low", 2600}, {"Mid", 4000}, {"High", 5400}, {"Do-Si", 2093}, {"Custom", 4000}
+};
+
+const device_buzzer_tone_t device_buzzer_notes[DEVICE_BUZZER_NOTE_COUNT] = {
+  {"Do", 2093}, {"Re", 2349}, {"Mi", 2637}, {"Fa", 2794}, {"Sol", 3136}, {"La", 3520}, {"Si", 3951}
 };
 
 const uart_port_info_t uart_ports[UART_PORT_COUNT] = {
@@ -101,8 +108,18 @@ bool device_execute(device_action_t action)
 }
 
 bool device_set_pwm_duty(uint8_t value) { sample.pwm_duty = value; return true; }
+bool device_set_pwm_freq(uint32_t value) { sample.pwm_freq_hz = value; return true; }
 bool device_set_buzzer_tone(unsigned value) { sample.buzzer_tone = (uint8_t)value; return true; }
+bool device_set_buzzer_note(unsigned value) { sample.buzzer_note = (uint8_t)value; sample.buzzer_tone = DEVICE_BUZZER_TONE_NOTE; return true; }
+bool device_set_buzzer_custom_hz(uint16_t value) { sample.buzzer_custom_hz = value; sample.buzzer_tone = DEVICE_BUZZER_TONE_CUSTOM; return true; }
+uint16_t device_buzzer_frequency_hz(void)
+{
+  if (sample.buzzer_tone == DEVICE_BUZZER_TONE_NOTE) return device_buzzer_notes[sample.buzzer_note].frequency_hz;
+  if (sample.buzzer_tone == DEVICE_BUZZER_TONE_CUSTOM) return sample.buzzer_custom_hz;
+  return device_buzzer_tones[sample.buzzer_tone].frequency_hz;
+}
 bool device_set_buzzer_volume(uint8_t value) { sample.buzzer_volume = value; return true; }
+bool device_set_rgb_color(unsigned value) { if (sample.rgb_index != value) { sample.rgb_index = (uint8_t)value; ++rgb_next_calls; } return true; }
 bool device_set_rgb_brightness(uint8_t value) { sample.rgb_brightness = value; return true; }
 
 const char *device_rgb_name(unsigned idx)
@@ -198,12 +215,21 @@ int main(void)
   assert(displayed_valid);
   assert(count_non_bg_pixels() > 500U);
   assert(astra_info_bar.arrived);
+  assert(astra_camera.y_camera == 0.0f && astra_camera.y_camera_trg == 0.0f);
+  assert(astra_selector.y_selector_trg == (float)LIST_FONT_TOP_MARGIN);
 
   /* Let welcome info bar expire and retract */
   advance(2000);
   assert(!astra_info_bar.is_running);
 
-  /* 1. Root navigation & wrap-around */
+  /* 1. Root header title, navigation & wrap-around */
+  assert(strcmp(astra_get_root_list()->content, "STM32C5") == 0);
+  unsigned header_pixels = 0U;
+  for (unsigned y = 0; y < LIST_INFO_BAR_HEIGHT; ++y)
+    for (unsigned x = 0; x < LCD_WIDTH; ++x)
+      if (frame[y * LCD_WIDTH + x] != BACKGROUND_RGB565) ++header_pixels;
+  assert(header_pixels > 250U);
+
   const uint8_t root_count = astra_get_root_list()->child_num;
   assert(root_count == 6U);
   assert(astra_selector.selected_index == 0U);
@@ -239,69 +265,113 @@ int main(void)
   assert(astra_exit_animation_finished);
   assert(!astra_is_in_user_item());
 
-  /* PWM Output switch_item */
+  /* Enter PWM single window: PWM Output / PWM Hz / PWM Duty */
   ui_input(UI_NEXT);
+  assert(strcmp(astra_selector.selected_item->content, "PWM") == 0);
+  ui_input(UI_ENTER);
+  advance(300);
   assert(strcmp(astra_selector.selected_item->content, "PWM Output") == 0);
   assert(!sample.pwm_on);
   ui_input(UI_ENTER);
   assert(sample.pwm_on);
   assert(astra_info_bar.is_running);
-  assert(strstr(astra_info_bar.content, "ON") != NULL);
   advance(200);
 
-  /* PWM Duty slider_item: edit -> live update -> Back cancels & restores backup! */
+  /* PWM Hz slider: edit by turning dial up/down -> confirm */
   ui_input(UI_NEXT);
-  assert(strcmp(astra_selector.selected_item->content, "PWM Duty %") == 0);
-  assert(sample.pwm_duty == 50U);
-  ui_input(UI_ENTER); /* enter slider edit */
+  assert(strcmp(astra_selector.selected_item->content, "PWM Hz") == 0);
+  assert(sample.pwm_freq_hz == 1000U);
+  ui_input(UI_ENTER);
   assert(astra_is_editing_slider());
+  ui_input(UI_NEXT); /* 2000 Hz */
+  assert(sample.pwm_freq_hz == 2000U);
+  ui_input(UI_ENTER); /* confirm */
+  assert(!astra_is_editing_slider() && sample.pwm_freq_hz == 2000U);
+  assert(astra_pop_up.is_running);
+
+  /* PWM Duty slider: test slow step=1 AND fast encoder acceleration, plus USER cancel */
   ui_input(UI_NEXT);
-  ui_input(UI_NEXT);
-  assert(sample.pwm_duty == 60U);
-  advance(400); /* exercise blink animation */
-  ui_input(UI_BACK); /* cancel -> restores 50% */
-  assert(!astra_is_editing_slider());
+  assert(strcmp(astra_selector.selected_item->content, "PWM Duty") == 0);
   assert(sample.pwm_duty == 50U);
+  ui_input(UI_ENTER);
+  assert(astra_is_editing_slider());
+  tick += 200U; ui_input(UI_NEXT); /* slow click -> +1 */
+  assert(sample.pwm_duty == 51U);
+  tick += 200U; ui_input(UI_NEXT); /* slow click -> +1 */
+  assert(sample.pwm_duty == 52U);
+  tick += 20U;  ui_input(UI_NEXT); /* rapid click -> +10 acceleration! */
+  assert(sample.pwm_duty == 62U);
+  advance(400);
+  ui_input(UI_BACK); /* USER cancels -> restores 50% */
+  assert(!astra_is_editing_slider() && sample.pwm_duty == 50U);
   assert(strcmp(astra_info_bar.content, "Canceled") == 0);
 
-  /* PWM Duty slider_item: edit -> Enter confirms + Pop-Up! */
   ui_input(UI_ENTER);
-  ui_input(UI_PREVIOUS);
-  assert(sample.pwm_duty == 45U);
+  tick += 200U; ui_input(UI_PREVIOUS); /* slow click -> -1 (49%) */
+  assert(sample.pwm_duty == 49U);
   ui_input(UI_ENTER);
-  assert(!astra_is_editing_slider());
-  assert(sample.pwm_duty == 45U);
-  assert(astra_pop_up.is_running);
-  assert(strstr(astra_pop_up.content, "45%") != NULL);
+  assert(!astra_is_editing_slider() && sample.pwm_duty == 49U);
+  assert(astra_pop_up.is_running && strstr(astra_pop_up.content, "49%") != NULL);
   advance(400);
   assert(astra_pop_up.arrived);
   advance(1800);
   assert(!astra_pop_up.is_running);
+  ui_input(UI_BACK); /* Exit PWM window back to Peripherals */
+  advance(300);
 
-  /* Play Beep, Buzzer Tone, Buzzer Vol, RGB Color, RGB Bright (tests camera auto-scroll too!) */
-  ui_input(UI_NEXT); /* Play Beep */
-  ui_input(UI_ENTER);
-  assert(beep_calls == 1U && astra_pop_up.is_running);
-
-  ui_input(UI_NEXT); /* Buzzer Tone */
-  ui_input(UI_ENTER);
-  assert(sample.buzzer_tone == 2U && astra_info_bar.is_running);
-
-  ui_input(UI_NEXT); /* Buzzer Vol % (index 5, still fits in 6-row viewport) */
-  advance(200);
-  assert(astra_camera.y_camera == 0.0f);
-
-  ui_input(UI_NEXT); /* RGB Color (index 6 -> camera scrolls down!) */
-  advance(400);
-  assert(astra_camera.y_camera < 0.0f);
-  ui_input(UI_ENTER);
-  assert(rgb_next_calls == 1U && sample.rgb_index == 1U);
-
-  ui_input(UI_NEXT); /* RGB Bright % */
-  ui_input(UI_ENTER);
+  /* Enter Buzzer window: Tone (-> Do-Si / Custom Hz) / Volume / Play Beep */
   ui_input(UI_NEXT);
+  assert(strcmp(astra_selector.selected_item->content, "Buzzer") == 0);
   ui_input(UI_ENTER);
-  assert(sample.rgb_brightness == 15U);
+  advance(300);
+  assert(strcmp(astra_selector.selected_item->content, "Tone") == 0);
+  ui_input(UI_ENTER); /* Enter Tone submenu */
+  advance(300);
+  assert(strcmp(astra_selector.selected_item->content, "Do - Si") == 0);
+  ui_input(UI_ENTER); /* enter edit */
+  ui_input(UI_NEXT);  /* Do -> Re (plays preview beep!) */
+  ui_input(UI_NEXT);  /* Re -> Mi */
+  ui_input(UI_ENTER); /* confirm Mi */
+  assert(sample.buzzer_tone == DEVICE_BUZZER_TONE_NOTE && sample.buzzer_note == 2U);
+  assert(device_buzzer_frequency_hz() == 2637U);
+
+  ui_input(UI_NEXT);  /* Custom Hz (200..8000, step=1 slow, +200 fast) */
+  assert(strcmp(astra_selector.selected_item->content, "Custom Hz") == 0);
+  ui_input(UI_ENTER);
+  tick += 200U; ui_input(UI_NEXT); /* slow: 4000 -> 4001 */
+  assert(sample.buzzer_custom_hz == 4001U);
+  tick += 25U;  ui_input(UI_NEXT); /* fast: 4001 -> 4201 (+200Hz!) */
+  assert(sample.buzzer_custom_hz == 4201U);
+  ui_input(UI_ENTER); /* confirm */
+  assert(sample.buzzer_tone == DEVICE_BUZZER_TONE_CUSTOM && device_buzzer_frequency_hz() == 4201U);
+
+  ui_input(UI_BACK);  /* Exit Tone submenu back to Buzzer */
+  advance(300);
+  assert(strcmp(astra_selector.selected_item->content, "Tone") == 0);
+  ui_input(UI_NEXT);  /* Volume */
+  ui_input(UI_NEXT);  /* Play Beep */
+  const unsigned beeps_before = beep_calls;
+  ui_input(UI_ENTER);
+  assert(beep_calls == beeps_before + 1U && astra_pop_up.is_running);
+  ui_input(UI_BACK);  /* Exit Buzzer window */
+  advance(300);
+
+  /* Enter RGB LED window: Color / Brightness */
+  ui_input(UI_NEXT);
+  assert(strcmp(astra_selector.selected_item->content, "RGB LED") == 0);
+  ui_input(UI_ENTER);
+  advance(300);
+  ui_input(UI_ENTER); /* edit Color */
+  ui_input(UI_NEXT);  /* Red -> Green */
+  ui_input(UI_ENTER); /* confirm */
+  assert(rgb_next_calls == 1U && sample.rgb_index == 1U);
+  ui_input(UI_NEXT);  /* Brightness */
+  ui_input(UI_ENTER);
+  tick += 200U; ui_input(UI_NEXT); /* slow click: 10 -> 11 */
+  ui_input(UI_ENTER);
+  assert(sample.rgb_brightness == 11U);
+  ui_input(UI_BACK);  /* Exit RGB LED window */
+  advance(300);
 
   /* Back to root, verify selector returned to Peripherals (index 0) */
   ui_input(UI_BACK);
@@ -309,7 +379,15 @@ int main(void)
   assert(astra_selector.selected_item->parent == astra_get_root_list());
   assert(astra_selector.selected_index == 0U);
 
-  /* 3. UART Ports submenu */
+  /* Test camera auto-scroll on Root (6 items in 4-row viewport) */
+  for (unsigned k = 0; k < 5U; ++k) ui_input(UI_NEXT);
+  advance(400);
+  assert(astra_camera.y_camera < 0.0f);
+  ui_input(UI_NEXT); /* wrap to 0 */
+  advance(400);
+  assert(astra_camera.y_camera == 0.0f);
+
+  /* 3. UART Ports submenu (Baud & Format adjusted via dial up/down!) */
   select_root_index(1U);
   ui_input(UI_ENTER); /* Enter UART Ports */
   advance(300);
@@ -317,11 +395,15 @@ int main(void)
   advance(300);
   ui_input(UI_ENTER); /* Toggle Enabled ON */
   assert(uart_sim[0].enabled);
-  ui_input(UI_NEXT);  /* Baud Rate */
-  ui_input(UI_ENTER);
+  ui_input(UI_NEXT);  /* Baud slider */
+  ui_input(UI_ENTER); /* enter edit */
+  ui_input(UI_NEXT);  /* 115200 -> 230400 */
+  ui_input(UI_ENTER); /* confirm */
   assert(uart_sim[0].baud == 230400U);
-  ui_input(UI_NEXT);  /* Format */
-  ui_input(UI_ENTER);
+  ui_input(UI_NEXT);  /* Format slider */
+  ui_input(UI_ENTER); /* enter edit */
+  ui_input(UI_NEXT);  /* 8N1 -> 8E1 */
+  ui_input(UI_ENTER); /* confirm */
   assert(uart_sim[0].format == 1U);
   ui_input(UI_NEXT);  /* Send Test */
   ui_input(UI_ENTER);
