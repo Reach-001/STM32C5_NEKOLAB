@@ -1,1 +1,0 @@
-STM32C542CCU6：144 MHz HardFault 与最小程序计数异常，请协助复现（100 MHz 对照通过）

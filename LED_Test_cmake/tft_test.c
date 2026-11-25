@@ -189,7 +189,7 @@ static bool tft_configure_ui_bus(void)
     return true;
   }
 
-  // Experimental: 144 MHz / 1.5 / 2 = 48 MHz for panel traffic.
+  // Panel traffic: 144 MHz PSI / 1.5 (PSIK) / 2 = 48 MHz, verified on the board.
   if (HAL_RCC_PSIK_Enable(HAL_RCC_PSIK_DIV1_5) != HAL_OK)
   {
     ui_bus_fallback = true;

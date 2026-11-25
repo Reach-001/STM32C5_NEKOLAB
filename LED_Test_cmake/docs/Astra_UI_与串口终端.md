@@ -46,9 +46,9 @@ USART2 使用 115200、8N1，发送命令时以 CR、LF 或 CRLF 结尾。终端
 | `rgb`、`rgb brightness 35` | 切换板载 RGB 颜色或设置亮度 |
 | `ui prev`、`ui next`、`ui enter`、`ui back` | 从终端导航屏幕 |
 | `tft pattern`、`tft probe`、`tft pins` | 原有彩条、整块显存和引脚诊断 |
-| `flash` | 显示待换件状态 |
+| `flash` | 显示外部 Flash 状态（新芯片到货前为待测试） |
 
-串口中断将输入字节放入固定容量队列，主循环处理命令和输出。菜单和终端通过同一个设备操作接口更新状态和日志。外部 SPI Flash 处于待换件状态，日志保存在 SRAM。
+串口中断将输入字节放入固定容量队列，主循环处理命令和输出。菜单和终端通过同一个设备操作接口更新状态和日志。外部 SPI Flash 因型号购买错误暂未测试，日志保存在 SRAM。
 
 ## Test Lab
 
@@ -73,11 +73,7 @@ ctest --test-dir build/ui-host --output-on-failure
 
 正文、菜单和按键提示用 8×13 等宽字体，页眉用 9×15 粗体。首页一次显示四个入口，旋钮移动到边缘后横向滚动。UART 设置、串口统计和外设详情用两列显示标签与数值。[8×13 字体](https://github.com/olikraus/u8g2/blob/master/tools/font/build/single_font_files/u8g2_font_8x13_mr.c) · [9×15 粗体](https://github.com/olikraus/u8g2/blob/master/tools/font/build/single_font_files/u8g2_font_9x15B_mr.c)
 
-移植使用完整 Astra UI 上游进行比对，包含上游的磁贴、列表、选择器、相机及控件。C5 平台层用 U8g2 做 240×135 的 1-bit 绘图，完成的画面按最多 8 行条带与已发送内容比较，每轮只发送一个有变化的矩形，可以跳过同一条带内相隔较远的静态区域。旋钮移动时先发送完当前帧，再绘制最新选中位置，减少同一画面混入多个动画帧。动画按 20 ms 调度，完整页面的传输时间仍受 SPI 带宽限制。ST7789 保留实测通过的复位时序。UI 暂用 48 MHz SPI1 试验（144 MHz PSI 经 1.5 分频，再由 SPI 二分频），像素数据按四字节打包进 FIFO，初始化及诊断使用 9 MHz。像素缓冲保留 1-bit，每个 8×4 区域另存一个前景色索引。
-
-按板载面板对应的 [Wisevision 规格书](https://www.jx-wisevision.com/uploads/SPEC-N114-2413THBIG01-H13.pdf)，接口为四线 SPI，图纸标注 ST7789V。参考 [ST7789V 规格书](https://dl.espressif.com/dl/schematics/ST7789V_SPEC_V1.0.pdf) 第 7.4.3 节，写时钟周期至少 66 ns（约 15.15 MHz）；当前 48 MHz 试验配置超过该规格。14.4 MHz 是当前 144 MHz PSI 和 SPI 分频组合中不超过该上限的最高频率，仍需确认实际信号时序。
-
-2026-11-24 板端 FPS 页面短时对照：14.4 MHz、4 行条带及原像素转换约 20 FPS；8 行条带、优化像素转换及 UI 编译优化后约 21–22 FPS。14.4 MHz 下传输 240×135 RGB565 的纯数据理论上限约 27.8 FPS；屏幕接收正确性和信号波形尚未通过回读或示波器确认。
+移植使用完整 Astra UI 上游进行比对，包含上游的磁贴、列表、选择器、相机及控件。C5 平台层用 U8g2 做 240×135 的 1-bit 绘图，完成的画面按最多 8 行条带与已发送内容比较，每轮只发送一个有变化的矩形，可以跳过同一条带内相隔较远的静态区域。旋钮移动时先发送完当前帧，再绘制最新选中位置，减少同一画面混入多个动画帧。动画按 20 ms 调度，完整页面的传输时间受 SPI 带宽限制。ST7789 保留实测通过的复位时序。UI 刷屏使用 48 MHz SPI1（144 MHz PSI 经 PSIK 1.5 分频，再由 SPI 二分频），像素数据按四字节打包写入 FIFO，初始化及诊断使用 9 MHz。48 MHz 高于 ST7789V 规格书 §7.4.3 的写时钟上限（约 15 MHz），本板实测显示正常。接线与驱动细节见 [TFT 屏幕接线与驱动](TFT_屏幕接线与驱动.md)。
 
 - Astra UI 使用提交 `88716a62f84c41838458fd159841fe67e6a86f87`。许可证保存为 GPL-3.0。C5 移植调整了配置共享、页面坐标初始化、帧缓冲长度及无 RTTI 构建。[上游源码](https://github.com/AstraThreshold/oled-ui-astra/tree/88716a62f84c41838458fd159841fe67e6a86f87) · [许可证](../third_party/astra/LICENSE)
 - Embedded CLI 使用提交 `8e796cbf2263f055d43b6ad99b9ddc8feece4cfd`，采用静态分配。[上游源码](https://github.com/funbiscuit/embedded-cli/tree/8e796cbf2263f055d43b6ad99b9ddc8feece4cfd) · [许可证](../third_party/embedded_cli/LICENSE.txt)
@@ -86,7 +82,7 @@ ctest --test-dir build/ui-host --output-on-failure
 
 在 LED_Test_cmake 目录运行 `./build_c5.sh` 构建。需要烧录时可运行 `./build_c5.sh --flash`。
 
-本机的 `build/board-backups/pre-astra-ui.bin` 是移植前的 256 KiB 片内 Flash 备份。需要恢复时，从工程目录执行：
+`build/board-backups/` 中保存了移植 Astra UI 前的 256 KiB 片内 Flash 备份 `pre-astra-ui.bin`。需要恢复时，从工程目录执行：
 
 ```sh
 arm-none-eabi-objcopy -I binary -O ihex --change-addresses 0x08000000 \

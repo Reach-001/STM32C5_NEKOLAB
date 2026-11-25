@@ -22,15 +22,5 @@ build/*
 *.lst
 
 
-# —— 诊断记录里的可重建中间物（保留 result.json、源码快照、日志与工单） ——
-**/diagnostics/**/firmware.elf
-**/diagnostics/**/*.obj
-**/diagnostics/**/*.su
-**/diagnostics/**/*.map
-**/diagnostics/**/build/
-**/diagnostics/**/__pycache__/
-**/diagnostics/**/*.pyc
-
 # —— 其它 ——
 *.log
-!**/diagnostics/**/*.log
