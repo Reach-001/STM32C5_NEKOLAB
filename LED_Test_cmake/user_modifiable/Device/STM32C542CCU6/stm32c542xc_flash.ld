@@ -24,7 +24,8 @@ STACK_SIZE = 0x1000;
 
 MEMORY
 {
-  ROM (rx) : org = 0x8000000, len = 0x40000
+  /* Reserve final 8 KiB page (Bank 2 Page 15: 0x0803E000..0x0803FFFF) for persistent settings. */
+  ROM (rx) : org = 0x8000000, len = 0x3E000
   RAM (xrw) : org = 0x20000000, len = 0x10000
 }
 

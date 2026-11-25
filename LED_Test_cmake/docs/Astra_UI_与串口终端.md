@@ -23,11 +23,11 @@
 
 | 顶层入口 | 内容与外设测试功能 |
 | --- | --- |
-| **Peripherals** | 按单外设独立操作窗口组织：<br>• `ADC PA2`：实时电压、原始值、进度条与 36 点趋势折线图，按下手动采样<br>• `PWM`：`PWM Output`（开关）、`PWM Hz`（100 Hz – 50 kHz 真实 TIM12 调频）、`PWM Duty`（0–100%，步进 1% + 加速度）<br>• `Buzzer`：`Tone`（进入选择 `Do - Si` 七音阶 C7–B7 实时试听 / `Custom Hz` 200–8000 Hz 步进 1 Hz + 加速度）、`Volume`（0–100%，步进 1% + 加速度）、`Play Beep`<br>• `RGB LED`：`Color`（Red/Green/Blue/Off 上下拨轮实时切色）、`Brightness`（0–100%，步进 1% + 加速度） |
+| **Peripherals** | 按单外设独立操作窗口组织：<br>• `ADC PA2`：实时电压、原始值、进度条与 36 点趋势折线图，按下手动采样<br>• `PWM`：`PWM Output`（开关）、`PWM Hz`（100 Hz – 50 kHz 真实 TIM12 调频）、`PWM Duty`（0–100%，步进 1% + 加速度）<br>• `Buzzer`：`Tone`（进入选择 `Do - Si` 七音阶 C7–B7 实时试听 / `Custom Hz` 200–8000 Hz 步进 1 Hz + 加速度）、`Volume`（0–100%，步进 1% + 加速度）、`Boot SFX`（开机非阻塞音效预设：`Off` / `DJI` 默认 / `Triad` / `Ding` / `Astra` / `ESC`，切换实时试听）、`Play Beep`<br>• `RGB LED`：`Color`（Red/Green/Blue/Off 上下拨轮实时切色）、`Brightness`（0–100%，步进 1% + 加速度） |
 | **UART Ports** | `USART1`（PA9/PA10）、`USART2 DBG`（PA11/PA12 只读监看）、`UART4`（PA0/PA1）、`UART5`（PB13/PB12）。可调端口进入各自操作窗口：行内启停开关、上下拨轮调波特率（9600–921600）与帧格式（8N1/8E1/8O1/8N2）、一键试发 `STM32C5 UART test` 及实时流量统计页 |
 | **TFT & Bench** | `Color Pattern`（彩条与纯色自检）、`Display Test`（旋钮切换红/绿/蓝/白/黑、15 档灰阶与像素网格）、`Full FPS`（全屏 48 MHz SPI 刷新率测试）、`Interlaced`（奇偶行隔行场刷新测试） |
 | **Widget Demo** | 集中体验 `Push Info Bar`、`Push Pop-Up`、`Demo Switch`、`Demo Slider` 以及 `Input & Curtain`（沙漏幕布转场 + 编码器计数 + 页内弹窗叠加） |
-| **System Info** | 显示 144 MHz 主频、运行时间、串口错误计数、外部 SPI Flash 状态（型号买错暂未测试）与 SPI1 48 MHz 状态 |
+| **System Info** | 显示 144 MHz 主频、运行时间、串口错误计数、片内 Flash 参数保存状态（`NVM CFG`）与外部 SPI Flash 状态 |
 | **Standby View** | 退出至待机总览仪表盘，集中显示 CPU、ADC、PWM、RGB 与运行时间，短按旋钮重新进入 Astra UI Lite |
 
 ## 串口终端
@@ -49,7 +49,15 @@ USART2 使用 115200、8N1，发送命令时以 CR、LF 或 CRLF 结尾。终端
 | `tft pattern`、`tft probe`、`tft pins` | 彩条、整块显存和引脚诊断 |
 | `flash` | 显示外部 Flash 状态（新芯片到货前为待测试） |
 
-串口中断将输入字节放入固定容量队列，主循环处理命令和输出。菜单和终端通过同一个设备操作接口更新状态和日志。外部 SPI Flash 因型号购买错误暂未测试，日志保存在 SRAM。
+串口中断将输入字节放入固定容量队列，主循环处理命令和输出。菜单和终端通过同一个设备操作接口更新状态和日志。外部 SPI Flash 因型号购买错误暂未测试，运行日志暂保存在 SRAM。
+
+## 掉电参数保存（片内 Flash）
+
+在链接脚本中将 STM32C542 片内 Flash Bank 2 最后一页（Page 15，`0x0803E000–0x0803FFFF`，8 KiB）保留为参数存储区（见 [settings.c](../app/settings.c) 与 [stm32c542xc_flash.ld](../user_modifiable/Device/STM32C542CCU6/stm32c542xc_flash.ld)）：
+
+- 保存内容：PWM 开关/频率/占空比、蜂鸣器音调/音阶/自定义频率/音量/开机音效预设、RGB 颜色/亮度，以及 USART1/UART4/UART5 的开关、波特率与帧格式。
+- 磨损均衡与校验：每条记录 32 字节（2 个 128-bit 四字），带 Magic、版本号、递增序号与 CRC32；顺序追加写满 256 槽后再整页擦除，内容未变时跳过写入。
+- 触发时机：菜单中确认保存或切换开关时立即落盘；通过串口终端修改参数后约 2 秒自动落盘；固件烧录只擦除 Bank 1，重烧固件后已保存参数仍会保留。
 
 ## 渲染与主机端测试
 

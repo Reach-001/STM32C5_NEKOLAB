@@ -27,7 +27,8 @@ typedef enum {
   DEVICE_BUZZER_TONE,
   DEVICE_BUZZER_VOLUME,
   DEVICE_RGB_BRIGHTNESS,
-  DEVICE_PWM_FREQ
+  DEVICE_PWM_FREQ,
+  DEVICE_BOOT_SOUND
 } device_action_t;
 
 typedef struct {
@@ -36,7 +37,7 @@ typedef struct {
   uint32_t pwm_freq_hz;
   uint16_t buzzer_custom_hz;
   uint8_t rgb_index, rgb_brightness, pwm_duty;
-  uint8_t buzzer_tone, buzzer_note, buzzer_volume;
+  uint8_t buzzer_tone, buzzer_note, buzzer_volume, boot_sound;
   uint32_t adc_sample_at;
 } device_state_t;
 
@@ -57,6 +58,13 @@ enum {
   DEVICE_BUZZER_NOTE_COUNT = 7,
   DEVICE_BUZZER_HZ_MIN = 200,
   DEVICE_BUZZER_HZ_MAX = 8000,
+  DEVICE_BOOT_SOUND_OFF = 0,
+  DEVICE_BOOT_SOUND_DJI = 1,
+  DEVICE_BOOT_SOUND_TRIAD = 2,
+  DEVICE_BOOT_SOUND_DING = 3,
+  DEVICE_BOOT_SOUND_ASTRA = 4,
+  DEVICE_BOOT_SOUND_ESC = 5,
+  DEVICE_BOOT_SOUND_COUNT = 6,
 };
 
 typedef struct {
@@ -78,6 +86,12 @@ bool device_set_buzzer_note(unsigned note);
 bool device_set_buzzer_custom_hz(uint16_t freq_hz);
 uint16_t device_buzzer_frequency_hz(void);
 bool device_set_buzzer_volume(uint8_t volume);
+bool device_set_boot_sound(unsigned preset);
+bool device_play_boot_sound(void);
+const char *device_boot_sound_name(unsigned preset);
+bool device_save_settings(void);
+bool device_reset_settings(void);
+uint16_t device_settings_saved_count(void);
 bool device_set_rgb_color(unsigned index);
 bool device_set_rgb_brightness(uint8_t brightness);
 const char *device_rgb_name(unsigned index);

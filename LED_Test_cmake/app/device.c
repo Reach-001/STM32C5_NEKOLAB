@@ -1,9 +1,11 @@
 #include "device.h"
 #include "main.h"
+#include "settings.h"
 #include "stm32c5xx_ll_tim.h"
 #include "tft_measure.h"
 #include "tft_probe.h"
 #include "tft_test.h"
+#include "uart_debug.h"
 
 enum {
   BUZZER_DURATION_MS = 80,
@@ -33,11 +35,138 @@ const device_buzzer_tone_t device_buzzer_notes[DEVICE_BUZZER_NOTE_COUNT] = {
   {"Si", 3951},
 };
 
+typedef struct {
+  uint16_t freq_hz;
+  uint16_t duration_ms;
+} melody_step_t;
+
+/* Classic DJI Mavic / Phantom 4 startup chime (C7-D7-G7 ... D7-G7 in buzzer resonance band). */
+static const melody_step_t boot_melody_dji[] = {
+  {2093, 95}, {0, 18}, {2349, 95}, {0, 18}, {3136, 130}, {0, 85}, {2349, 80}, {0, 18}, {3136, 180},
+};
+
+static const melody_step_t boot_melody_triad[] = {
+  {2093, 70}, {0, 15}, {2637, 70}, {0, 15}, {3136, 110},
+};
+
+static const melody_step_t boot_melody_ding[] = {
+  {2093, 55}, {0, 15}, {4186, 140},
+};
+
+static const melody_step_t boot_melody_astra[] = {
+  {2093, 55}, {0, 12}, {2637, 55}, {0, 12}, {3136, 55}, {0, 12}, {4186, 130},
+};
+
+static const melody_step_t boot_melody_esc[] = {
+  {2093, 60}, {0, 15}, {2794, 60}, {0, 15}, {3520, 90},
+};
+
 static device_state_t state;
 static device_event_t events[EVENT_COUNT];
 static unsigned event_head, event_count;
 static uint32_t beep_at, adc_at;
 static bool beeping;
+static const melody_step_t *melody_steps;
+static unsigned melody_count, melody_index;
+static uint32_t melody_step_at;
+static bool settings_dirty;
+static uint32_t settings_dirty_at;
+
+static void apply_pwm(void);
+
+static const uint8_t cfg_uart_ports[3] = {0U, 2U, 3U}; /* USART1, UART4, UART5 */
+
+static uint8_t find_baud_idx(uint32_t rate)
+{
+  for (uint8_t i = 0; i < UART_BAUD_COUNT; ++i)
+    if (uart_bauds[i] == rate) return i;
+  return 4U; /* 115200 */
+}
+
+static void mark_settings_dirty(void)
+{
+  settings_dirty = true;
+  settings_dirty_at = HAL_GetTick();
+}
+
+static void build_settings_snapshot(app_settings_t *out)
+{
+  out->pwm_freq_hz = state.pwm_freq_hz;
+  out->buzzer_custom_hz = state.buzzer_custom_hz;
+  out->pwm_on = state.pwm_on ? 1U : 0U;
+  out->pwm_duty = state.pwm_duty;
+  out->buzzer_tone = state.buzzer_tone;
+  out->buzzer_note = state.buzzer_note;
+  out->buzzer_volume = state.buzzer_volume;
+  out->boot_sound = state.boot_sound;
+  out->rgb_index = state.rgb_index;
+  out->rgb_brightness = state.rgb_brightness;
+  for (unsigned i = 0; i < 3U; ++i)
+  {
+    const uart_port_status_t u = uart_debug_status(cfg_uart_ports[i]);
+    const uint8_t en = u.enabled ? 0x80U : 0x00U;
+    const uint8_t baud = (uint8_t)((find_baud_idx(u.baud) & 0x07U) << 4U);
+    const uint8_t fmt = (uint8_t)(u.format & 0x03U);
+    out->uart_packed[i] = (uint8_t)(en | baud | fmt);
+  }
+}
+
+static void apply_loaded_settings(const app_settings_t *in)
+{
+  if (in->pwm_freq_hz >= 100U && in->pwm_freq_hz <= 50000U)
+    state.pwm_freq_hz = in->pwm_freq_hz;
+  if (in->pwm_duty <= 100U)
+    state.pwm_duty = in->pwm_duty;
+  state.pwm_on = (in->pwm_on != 0U) && state.pwm_ready;
+
+  if (in->buzzer_tone < DEVICE_BUZZER_TONE_COUNT)
+    state.buzzer_tone = in->buzzer_tone;
+  if (in->buzzer_note < DEVICE_BUZZER_NOTE_COUNT)
+    state.buzzer_note = in->buzzer_note;
+  if (in->buzzer_custom_hz >= DEVICE_BUZZER_HZ_MIN && in->buzzer_custom_hz <= DEVICE_BUZZER_HZ_MAX)
+    state.buzzer_custom_hz = in->buzzer_custom_hz;
+  if (in->buzzer_volume <= 100U)
+    state.buzzer_volume = in->buzzer_volume;
+  if (in->boot_sound < DEVICE_BOOT_SOUND_COUNT)
+    state.boot_sound = in->boot_sound;
+
+  if (in->rgb_index < RGB_COLOR_COUNT)
+    state.rgb_index = in->rgb_index;
+  if (in->rgb_brightness <= 100U)
+    state.rgb_brightness = in->rgb_brightness;
+
+  for (unsigned i = 0; i < 3U; ++i)
+  {
+    const uint8_t p = cfg_uart_ports[i];
+    const uint8_t packed = in->uart_packed[i];
+    const bool en = (packed & 0x80U) != 0U;
+    const unsigned baud = (packed >> 4U) & 0x07U;
+    const unsigned fmt = packed & 0x03U;
+    if (baud < UART_BAUD_COUNT && fmt < UART_FORMAT_COUNT)
+      (void)uart_debug_set_format(p, baud, fmt);
+    if (en)
+      (void)uart_debug_enable(p, true);
+  }
+}
+
+bool device_save_settings(void)
+{
+  app_settings_t snap;
+  build_settings_snapshot(&snap);
+  settings_dirty = false;
+  return settings_save(&snap);
+}
+
+bool device_reset_settings(void)
+{
+  settings_dirty = false;
+  return settings_erase();
+}
+
+uint16_t device_settings_saved_count(void)
+{
+  return settings_save_count();
+}
 
 static bool adc_init(void)
 {
@@ -137,11 +266,33 @@ const char *device_rgb_name(unsigned index)
   return index < RGB_COLOR_COUNT ? names[index] : "Unknown";
 }
 
-static void stop_beep(void)
+static void buzzer_output_off(void)
 {
   LL_TIM_OC_SetCompareCH2(TIM2, 0U);
   LL_TIM_GenerateEvent_UPDATE(TIM2);
+}
+
+static void buzzer_output_hz(uint32_t frequency)
+{
+  if (state.buzzer_volume == 0U || frequency == 0U)
+  {
+    buzzer_output_off();
+    return;
+  }
+  const uint32_t period = (PWM_COUNTER_HZ + frequency / 2U) / frequency;
+  const uint32_t pulse = (period * state.buzzer_volume + 100U) / 200U;
+  LL_TIM_SetAutoReload(TIM2, period - 1U);
+  LL_TIM_OC_SetCompareCH2(TIM2, pulse);
+  LL_TIM_GenerateEvent_UPDATE(TIM2);
+}
+
+static void stop_beep(void)
+{
+  buzzer_output_off();
   beeping = false;
+  melody_steps = NULL;
+  melody_count = 0U;
+  melody_index = 0U;
 }
 
 uint16_t device_buzzer_frequency_hz(void)
@@ -155,22 +306,75 @@ uint16_t device_buzzer_frequency_hz(void)
 
 static void play_beep(void)
 {
+  melody_steps = NULL;
+  melody_count = 0U;
+  melody_index = 0U;
   if (state.buzzer_volume == 0U)
   {
     stop_beep();
     return;
   }
 
-  const uint32_t frequency = device_buzzer_frequency_hz();
-  const uint32_t period = (PWM_COUNTER_HZ + frequency / 2U) / frequency;
-  const uint32_t pulse = (period * state.buzzer_volume + 100U) / 200U;
-
-  LL_TIM_SetAutoReload(TIM2, period - 1U);
-  LL_TIM_OC_SetCompareCH2(TIM2, pulse);
-  LL_TIM_GenerateEvent_UPDATE(TIM2);
-
+  buzzer_output_hz(device_buzzer_frequency_hz());
   beep_at = HAL_GetTick();
   beeping = true;
+}
+
+const char *device_boot_sound_name(unsigned preset)
+{
+  static const char *const names[DEVICE_BOOT_SOUND_COUNT] = {
+    "Off", "DJI", "Triad", "Ding", "Astra", "ESC"
+  };
+  return preset < DEVICE_BOOT_SOUND_COUNT ? names[preset] : "Off";
+}
+
+bool device_play_boot_sound(void)
+{
+  if (!state.buzzer_ready) return false;
+  stop_beep();
+  if (state.buzzer_volume == 0U || state.boot_sound == DEVICE_BOOT_SOUND_OFF) return true;
+
+  switch (state.boot_sound)
+  {
+    case DEVICE_BOOT_SOUND_DJI:
+      melody_steps = boot_melody_dji;
+      melody_count = sizeof(boot_melody_dji) / sizeof(boot_melody_dji[0]);
+      break;
+    case DEVICE_BOOT_SOUND_TRIAD:
+      melody_steps = boot_melody_triad;
+      melody_count = sizeof(boot_melody_triad) / sizeof(boot_melody_triad[0]);
+      break;
+    case DEVICE_BOOT_SOUND_DING:
+      melody_steps = boot_melody_ding;
+      melody_count = sizeof(boot_melody_ding) / sizeof(boot_melody_ding[0]);
+      break;
+    case DEVICE_BOOT_SOUND_ASTRA:
+      melody_steps = boot_melody_astra;
+      melody_count = sizeof(boot_melody_astra) / sizeof(boot_melody_astra[0]);
+      break;
+    case DEVICE_BOOT_SOUND_ESC:
+      melody_steps = boot_melody_esc;
+      melody_count = sizeof(boot_melody_esc) / sizeof(boot_melody_esc[0]);
+      break;
+    default:
+      return true;
+  }
+  melody_index = 0U;
+  melody_step_at = HAL_GetTick();
+  buzzer_output_hz(melody_steps[0].freq_hz);
+  return true;
+}
+
+bool device_set_boot_sound(unsigned preset)
+{
+  if (!state.buzzer_ready || preset >= DEVICE_BOOT_SOUND_COUNT) return false;
+  if (state.boot_sound != preset)
+  {
+    state.boot_sound = (uint8_t)preset;
+    mark_settings_dirty();
+    device_record(DEVICE_BOOT_SOUND, true, (int)preset);
+  }
+  return true;
 }
 
 static bool read_adc(void)
@@ -205,20 +409,52 @@ void device_init(void)
   state.buzzer_note = 0U;
   state.buzzer_custom_hz = BUZZER_FREQUENCY_HZ;
   state.buzzer_volume = 60U;
+  state.boot_sound = DEVICE_BOOT_SOUND_DJI;
   state.rgb_brightness = 10U;
   state.adc_ready = adc_init();
   state.rgb_ready = rgb_init();
+
+  app_settings_t saved;
+  if (settings_load(&saved))
+  {
+    apply_loaded_settings(&saved);
+  }
+  if (state.pwm_ready)
+  {
+    apply_pwm();
+  }
   rgb_show();
   adc_at = HAL_GetTick();
   (void)read_adc();
+  (void)device_play_boot_sound();
   device_record(DEVICE_BOOT, true, 0);
 }
 
 void device_poll(uint32_t now)
 {
-  if (beeping && now - beep_at >= BUZZER_DURATION_MS)
+  if (melody_steps != NULL)
+  {
+    if (now - melody_step_at >= melody_steps[melody_index].duration_ms)
+    {
+      ++melody_index;
+      if (melody_index >= melody_count)
+      {
+        stop_beep();
+      }
+      else
+      {
+        melody_step_at = now;
+        buzzer_output_hz(melody_steps[melody_index].freq_hz);
+      }
+    }
+  }
+  else if (beeping && now - beep_at >= BUZZER_DURATION_MS)
   {
     stop_beep();
+  }
+  if (settings_dirty && now - settings_dirty_at >= 2000U)
+  {
+    (void)device_save_settings();
   }
   if (now - adc_at >= 1000U)
   {
@@ -257,7 +493,7 @@ const char *device_action_name(device_action_t action)
   static const char *const names[] = {
     "BOOT", "ADC", "PWM ON", "PWM OFF", "PWM", "BEEP", "RGB", "FLASH",
     "TFT PATTERN", "TFT PROBE", "TFT PINS", "UART ERROR", "PWM DUTY", "UART CONFIG", "UART TEST",
-    "BUZZER TONE", "BUZZER VOL", "RGB LEVEL", "PWM FREQ"
+    "BUZZER TONE", "BUZZER VOL", "RGB LEVEL", "PWM FREQ", "BOOT SFX"
   };
   return (unsigned)action < sizeof(names)/sizeof(names[0]) ? names[action] : "UNKNOWN";
 }
@@ -281,6 +517,7 @@ bool device_set_pwm_duty(uint8_t duty)
   {
     state.pwm_duty = duty;
     apply_pwm();
+    mark_settings_dirty();
     device_record(DEVICE_PWM_DUTY, true, duty);
   }
   return true;
@@ -296,6 +533,7 @@ bool device_set_pwm_freq(uint32_t freq_hz)
   {
     state.pwm_freq_hz = freq_hz;
     apply_pwm();
+    mark_settings_dirty();
     device_record(DEVICE_PWM_FREQ, true, (int)freq_hz);
   }
   return true;
@@ -310,6 +548,7 @@ bool device_set_buzzer_tone(unsigned tone)
   if (state.buzzer_tone != tone)
   {
     state.buzzer_tone = (uint8_t)tone;
+    mark_settings_dirty();
     device_record(DEVICE_BUZZER_TONE, true, device_buzzer_frequency_hz());
   }
   return true;
@@ -325,6 +564,7 @@ bool device_set_buzzer_note(unsigned note)
   {
     state.buzzer_note = (uint8_t)note;
     state.buzzer_tone = DEVICE_BUZZER_TONE_NOTE;
+    mark_settings_dirty();
     device_record(DEVICE_BUZZER_TONE, true, device_buzzer_frequency_hz());
   }
   return true;
@@ -340,6 +580,7 @@ bool device_set_buzzer_custom_hz(uint16_t freq_hz)
   {
     state.buzzer_custom_hz = freq_hz;
     state.buzzer_tone = DEVICE_BUZZER_TONE_CUSTOM;
+    mark_settings_dirty();
     device_record(DEVICE_BUZZER_TONE, true, freq_hz);
   }
   return true;
@@ -354,7 +595,8 @@ bool device_set_buzzer_volume(uint8_t volume)
   if (state.buzzer_volume != volume)
   {
     state.buzzer_volume = volume;
-    if (volume == 0U && beeping) stop_beep();
+    if (volume == 0U) stop_beep();
+    mark_settings_dirty();
     device_record(DEVICE_BUZZER_VOLUME, true, volume);
   }
   return true;
@@ -370,6 +612,7 @@ bool device_set_rgb_color(unsigned index)
   {
     state.rgb_index = (uint8_t)index;
     rgb_show();
+    mark_settings_dirty();
     device_record(DEVICE_RGB_NEXT, true, (int)index);
   }
   return true;
@@ -385,6 +628,7 @@ bool device_set_rgb_brightness(uint8_t brightness)
   {
     state.rgb_brightness = brightness;
     rgb_show();
+    mark_settings_dirty();
     device_record(DEVICE_RGB_BRIGHTNESS, true, brightness);
   }
   return true;
@@ -408,6 +652,7 @@ bool device_execute(device_action_t action)
       {
         state.pwm_on = action == DEVICE_PWM_TOGGLE ? !state.pwm_on : action == DEVICE_PWM_ON;
         apply_pwm();
+        mark_settings_dirty();
         ok = true;
         value = state.pwm_on;
       }
@@ -425,6 +670,7 @@ bool device_execute(device_action_t action)
       {
         state.rgb_index = (uint8_t)((state.rgb_index + 1U) % RGB_COLOR_COUNT);
         rgb_show();
+        mark_settings_dirty();
         value = state.rgb_index;
         ok = true;
       }

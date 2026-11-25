@@ -276,6 +276,7 @@ static int16_t ui_pwm_duty;
 static int16_t ui_buzzer_note;
 static int16_t ui_buzzer_custom_hz;
 static int16_t ui_buzzer_volume;
+static int16_t ui_boot_sound;
 static int16_t ui_rgb_color;
 static int16_t ui_rgb_brightness;
 
@@ -347,6 +348,11 @@ static void fmt_hz(int16_t hz, char *buf, size_t size)
   snprintf(buf, size, "%dHz", (int)hz);
 }
 
+static void fmt_boot_sound(int16_t idx, char *buf, size_t size)
+{
+  snprintf(buf, size, "%s", device_boot_sound_name(idx >= 0 ? (unsigned)idx : 0U));
+}
+
 static void fmt_rgb_color(int16_t idx, char *buf, size_t size)
 {
   snprintf(buf, size, "%s", device_rgb_name(idx >= 0 ? (unsigned)idx : 0U));
@@ -399,9 +405,14 @@ static void cb_pwm_sync(void)
 static void cb_pwm_toggle(void)
 {
   if (device_execute(ui_pwm_on ? DEVICE_PWM_ON : DEVICE_PWM_OFF))
+  {
+    (void)device_save_settings();
     astra_push_info_bar(ui_pwm_on ? "PWM: ON" : "PWM: OFF", 1000);
+  }
   else
+  {
     astra_push_pop_up("PWM Unavailable", 1200);
+  }
   ui_pwm_on = device_state()->pwm_on;
 }
 
@@ -419,6 +430,7 @@ static void cb_pwm_freq_change(void)
 static void cb_pwm_freq_confirm(void)
 {
   cb_pwm_freq_change();
+  (void)device_save_settings();
   char freq_str[16];
   char msg[32];
   fmt_pwm_freq(ui_pwm_freq_idx, freq_str, sizeof(freq_str));
@@ -439,6 +451,7 @@ static void cb_pwm_duty_change(void)
 static void cb_pwm_duty_confirm(void)
 {
   (void)device_set_pwm_duty((uint8_t)ui_pwm_duty);
+  (void)device_save_settings();
   char msg[32];
   snprintf(msg, sizeof(msg), "PWM Duty: %d%%", (int)ui_pwm_duty);
   astra_push_pop_up(msg, 1100);
@@ -484,6 +497,7 @@ static void cb_buzzer_note_confirm(void)
   if (ui_buzzer_note >= 0 && ui_buzzer_note < DEVICE_BUZZER_NOTE_COUNT)
   {
     (void)device_set_buzzer_note((unsigned)ui_buzzer_note);
+    (void)device_save_settings();
     const device_buzzer_tone_t *n = &device_buzzer_notes[device_state()->buzzer_note];
     char msg[32];
     snprintf(msg, sizeof(msg), "Note: %s %uHz", n->name, (unsigned)n->frequency_hz);
@@ -507,6 +521,7 @@ static void cb_buzzer_hz_change(void)
 static void cb_buzzer_hz_confirm(void)
 {
   cb_buzzer_hz_change();
+  (void)device_save_settings();
   (void)device_execute(DEVICE_BEEP);
   char msg[32];
   snprintf(msg, sizeof(msg), "Buzzer: %dHz", (int)ui_buzzer_custom_hz);
@@ -526,9 +541,36 @@ static void cb_buzzer_vol_change(void)
 static void cb_buzzer_vol_confirm(void)
 {
   (void)device_set_buzzer_volume((uint8_t)ui_buzzer_volume);
+  (void)device_save_settings();
   char msg[32];
   snprintf(msg, sizeof(msg), "Volume: %d%%", (int)ui_buzzer_volume);
   astra_push_pop_up(msg, 1100);
+}
+
+static void cb_boot_sound_sync(void)
+{
+  ui_boot_sound = (int16_t)device_state()->boot_sound;
+}
+
+static void cb_boot_sound_change(void)
+{
+  if (ui_boot_sound >= 0 && ui_boot_sound < DEVICE_BOOT_SOUND_COUNT)
+  {
+    (void)device_set_boot_sound((unsigned)ui_boot_sound);
+    (void)device_play_boot_sound();
+  }
+}
+
+static void cb_boot_sound_confirm(void)
+{
+  if (ui_boot_sound >= 0 && ui_boot_sound < DEVICE_BOOT_SOUND_COUNT)
+  {
+    (void)device_set_boot_sound((unsigned)ui_boot_sound);
+    (void)device_save_settings();
+    char msg[28];
+    snprintf(msg, sizeof(msg), "Boot: %s", device_boot_sound_name((unsigned)ui_boot_sound));
+    astra_push_pop_up(msg, 1100);
+  }
 }
 
 static void cb_rgb_color_sync(void)
@@ -545,6 +587,7 @@ static void cb_rgb_color_change(void)
 static void cb_rgb_color_confirm(void)
 {
   cb_rgb_color_change();
+  (void)device_save_settings();
   char msg[28];
   snprintf(msg, sizeof(msg), "RGB: %s", device_rgb_name(device_state()->rgb_index));
   astra_push_pop_up(msg, 1100);
@@ -563,6 +606,7 @@ static void cb_rgb_bright_change(void)
 static void cb_rgb_bright_confirm(void)
 {
   (void)device_set_rgb_brightness((uint8_t)ui_rgb_brightness);
+  (void)device_save_settings();
   char msg[32];
   snprintf(msg, sizeof(msg), "RGB Bright: %d%%", (int)ui_rgb_brightness);
   astra_push_pop_up(msg, 1100);
@@ -583,6 +627,7 @@ static void uart_enable_port(unsigned p)
   char msg[32];
   if (uart_debug_enable(p, ui_uart_en[p]))
   {
+    (void)device_save_settings();
     snprintf(msg, sizeof(msg), "%s: %s", uart_ports[p].name, ui_uart_en[p] ? "ON" : "OFF");
     astra_push_info_bar(msg, 1000);
   }
@@ -602,6 +647,7 @@ static void uart_apply_baud(unsigned p)
   char msg[36];
   if (uart_debug_set_format(p, idx, u.format))
   {
+    (void)device_save_settings();
     snprintf(msg, sizeof(msg), "%s %lu", uart_ports[p].name, (unsigned long)uart_bauds[idx]);
     astra_push_pop_up(msg, 1100);
   }
@@ -621,6 +667,7 @@ static void uart_apply_format(unsigned p)
   char msg[36];
   if (uart_debug_set_format(p, find_baud_index(u.baud), idx))
   {
+    (void)device_save_settings();
     snprintf(msg, sizeof(msg), "%s %s", uart_ports[p].name, uart_formats[idx]);
     astra_push_pop_up(msg, 1100);
   }
@@ -1054,8 +1101,13 @@ static void user_system_loop(void)
   const uint32_t errs = console_rx_errors();
   snprintf(val, sizeof(val), "%lu", (unsigned long)errs);
   draw_status_row(75, "UART err", val, errs == 0U ? ASTRA_TONE_MINT : ASTRA_TONE_ROSE);
-  draw_status_row(92, "SPI Flash", "Pending IC", ASTRA_TONE_AMBER);
-  draw_status_row(109, "SPI1 TFT", "48 MHz", ASTRA_TONE_BLUE);
+  const uint16_t saves = device_settings_saved_count();
+  if (saves > 0U)
+    snprintf(val, sizeof(val), "Saved #%u", (unsigned)saves);
+  else
+    snprintf(val, sizeof(val), "Default");
+  draw_status_row(92, "NVM CFG", val, saves > 0U ? ASTRA_TONE_MINT : ASTRA_TONE_SLATE);
+  draw_status_row(109, "SPI Flash", "Pending IC", ASTRA_TONE_AMBER);
   draw_page_footer("Astra Lite", "USER:Back");
 }
 
@@ -1195,6 +1247,13 @@ static void build_menu_tree(void)
       astra_slider_set_accel(vol, true);
       astra_item_set_tone(vol, ASTRA_TONE_MINT);
       astra_push_item_to_list(buzzer, vol);
+
+      astra_list_item_t *boot_sfx = astra_new_slider_item("Boot SFX", &ui_boot_sound, 1, 0, DEVICE_BOOT_SOUND_COUNT - 1,
+                                                          cb_boot_sound_sync, cb_boot_sound_confirm, flag_icon);
+      astra_slider_set_change_callback(boot_sfx, cb_boot_sound_change);
+      astra_slider_set_formatter(boot_sfx, fmt_boot_sound);
+      astra_item_set_tone(boot_sfx, ASTRA_TONE_MINT);
+      astra_push_item_to_list(buzzer, boot_sfx);
 
       astra_list_item_t *beep = astra_new_button_item("Play Beep", cb_beep_play, plus_icon);
       astra_item_set_tone(beep, ASTRA_TONE_MINT);

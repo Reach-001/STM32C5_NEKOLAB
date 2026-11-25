@@ -34,10 +34,13 @@ static device_state_t sample = {
   .buzzer_tone = 1,
   .buzzer_note = 0,
   .buzzer_volume = 60,
+  .boot_sound = DEVICE_BOOT_SOUND_DJI,
   .adc_sample_at = 100
 };
 
 static unsigned beep_calls;
+static unsigned boot_sound_plays;
+static uint16_t saved_count;
 static unsigned rgb_next_calls;
 static unsigned adc_read_calls;
 static unsigned tft_pattern_calls;
@@ -119,6 +122,16 @@ uint16_t device_buzzer_frequency_hz(void)
   return device_buzzer_tones[sample.buzzer_tone].frequency_hz;
 }
 bool device_set_buzzer_volume(uint8_t value) { sample.buzzer_volume = value; return true; }
+bool device_set_boot_sound(unsigned preset) { sample.boot_sound = (uint8_t)preset; return true; }
+bool device_play_boot_sound(void) { ++boot_sound_plays; return true; }
+const char *device_boot_sound_name(unsigned preset)
+{
+  static const char *const names[DEVICE_BOOT_SOUND_COUNT] = {"Off", "DJI", "Triad", "Ding", "Astra", "ESC"};
+  return preset < DEVICE_BOOT_SOUND_COUNT ? names[preset] : "Off";
+}
+bool device_save_settings(void) { ++saved_count; return true; }
+bool device_reset_settings(void) { saved_count = 0U; return true; }
+uint16_t device_settings_saved_count(void) { return saved_count; }
 bool device_set_rgb_color(unsigned value) { if (sample.rgb_index != value) { sample.rgb_index = (uint8_t)value; ++rgb_next_calls; } return true; }
 bool device_set_rgb_brightness(uint8_t value) { sample.rgb_brightness = value; return true; }
 
@@ -349,6 +362,13 @@ int main(void)
   advance(300);
   assert(strcmp(astra_selector.selected_item->content, "Tone") == 0);
   ui_input(UI_NEXT);  /* Volume */
+  ui_input(UI_NEXT);  /* Boot SFX */
+  assert(strcmp(astra_selector.selected_item->content, "Boot SFX") == 0);
+  ui_input(UI_ENTER); /* enter edit */
+  ui_input(UI_NEXT);  /* DJI -> Triad (previews live) */
+  ui_input(UI_NEXT);  /* Triad -> Ding */
+  ui_input(UI_ENTER); /* confirm Ding */
+  assert(sample.boot_sound == DEVICE_BOOT_SOUND_DING && boot_sound_plays == 2U);
   ui_input(UI_NEXT);  /* Play Beep */
   const unsigned beeps_before = beep_calls;
   ui_input(UI_ENTER);
@@ -519,6 +539,9 @@ int main(void)
   assert(astra_info_bar.is_running);
   advance(500);
   assert(astra_selector.selected_index == 0U);
+
+  /* Verify settings persistence hooks were invoked on confirms */
+  assert(saved_count >= 10U);
 
   printf("All Astra UI Lite navigation, widget, popup, curtain & benchmark tests passed!\n");
   return 0;
