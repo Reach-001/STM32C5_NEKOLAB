@@ -4,6 +4,7 @@
 #include "astra_ui_item.h"
 #include "console.h"
 #include "device.h"
+#include "ext_flash.h"
 #include "scheduler.h"
 #include "stm32c5xx.h"
 #include "stm32c5xx_hal.h"
@@ -373,6 +374,8 @@ static astra_list_item_t *item_rgb_menu;
 static astra_list_item_t *item_rgb_color;
 static astra_list_item_t *item_tone_note;
 static astra_list_item_t *item_tone_custom;
+static astra_list_item_t *item_flash_menu;
+static char badge_flash[12];
 
 static bool sys_reset_armed;
 static uint32_t sys_reset_armed_at;
@@ -491,6 +494,17 @@ static void refresh_dynamic_badges(void)
   astra_item_set_badge_tone(item_rgb_color, rgb_t);
   astra_item_set_active(item_tone_note, s->buzzer_tone == DEVICE_BUZZER_TONE_NOTE);
   astra_item_set_active(item_tone_custom, s->buzzer_tone == DEVICE_BUZZER_TONE_CUSTOM);
+  const ext_flash_info_t *fl = ext_flash_info();
+  if (fl->detected)
+  {
+    snprintf(badge_flash, sizeof(badge_flash), "%luMB", (unsigned long)(fl->capacity_bytes >> 20U));
+    astra_item_set_badge_tone(item_flash_menu, ASTRA_TONE_MINT);
+  }
+  else
+  {
+    snprintf(badge_flash, sizeof(badge_flash), "N/A");
+    astra_item_set_badge_tone(item_flash_menu, ASTRA_TONE_ROSE);
+  }
   if (s->adc_valid)
     snprintf(badge_adc, sizeof(badge_adc), "%umV", (unsigned)s->adc_mv);
   else
@@ -1310,6 +1324,74 @@ static void user_input_demo_loop(void)
   draw_page_footer("Dial:PopUp", "USER:Back");
 }
 
+/* External SPI2 NOR Flash User Page */
+static void user_flash_input(ui_event_t event)
+{
+  if (event != UI_ENTER) return;
+  if (device_execute(DEVICE_FLASH_STATUS))
+    astra_push_info_bar("Testing Flash...", 900);
+  else
+    astra_push_pop_up("Flash Busy/N/A", 1100);
+}
+
+static void user_flash_init(void)
+{
+  active_user_input = user_flash_input;
+}
+
+static void user_flash_loop(void)
+{
+  const ext_flash_info_t *fl = ext_flash_info();
+  char val[24];
+  char hdr[12];
+  if (fl->detected)
+    snprintf(hdr, sizeof(hdr), "%luMB", (unsigned long)(fl->capacity_bytes >> 20U));
+  else
+    snprintf(hdr, sizeof(hdr), "N/A");
+  draw_page_header_ex("SPI FLASH", hdr, fl->detected ? ASTRA_TONE_MINT : ASTRA_TONE_ROSE);
+
+  draw_status_row(44, "Chip", fl->model_name, fl->detected ? ASTRA_TONE_MINT : ASTRA_TONE_ROSE);
+
+  snprintf(val, sizeof(val), "%02X %02X %02X",
+           (unsigned)fl->jedec[0], (unsigned)fl->jedec[1], (unsigned)fl->jedec[2]);
+  draw_status_row(65, "JEDEC", val, ASTRA_TONE_BLUE);
+
+  if (fl->detected)
+  {
+    snprintf(val, sizeof(val), "%02X%02X%02X%02X%02X%02X%02X%02X",
+             (unsigned)fl->uid[0], (unsigned)fl->uid[1], (unsigned)fl->uid[2], (unsigned)fl->uid[3],
+             (unsigned)fl->uid[4], (unsigned)fl->uid[5], (unsigned)fl->uid[6], (unsigned)fl->uid[7]);
+    draw_status_row(86, "UID", val, ASTRA_TONE_SLATE);
+  }
+  else
+  {
+    draw_status_row(86, "Bus", "SPI2 PB1", ASTRA_TONE_SLATE);
+  }
+
+  astra_tone_t t_tone = ASTRA_TONE_SLATE;
+  if (fl->test_state == EXT_FLASH_TEST_PASS)
+  {
+    snprintf(val, sizeof(val), "PASS %lums", (unsigned long)fl->test_elapsed_ms);
+    t_tone = ASTRA_TONE_MINT;
+  }
+  else if (fl->test_state == EXT_FLASH_TEST_FAIL)
+  {
+    snprintf(val, sizeof(val), "FAIL");
+    t_tone = ASTRA_TONE_ROSE;
+  }
+  else if (fl->test_state == EXT_FLASH_TEST_RUNNING)
+  {
+    snprintf(val, sizeof(val), "Running..");
+    t_tone = ASTRA_TONE_AMBER;
+  }
+  else
+  {
+    snprintf(val, sizeof(val), "Idle");
+  }
+  draw_status_row(107, "R/W Test", val, t_tone);
+  draw_page_footer(fl->detected ? "Dial:Test" : "No Chip", "USER:Back");
+}
+
 /* System Info & Live Task Top User Page (Turn Dial flips 1/2 <-> 2/2) */
 static void user_system_input(ui_event_t event)
 {
@@ -1666,6 +1748,13 @@ static void build_menu_tree(void)
       astra_item_set_tone(rgb_b, ASTRA_TONE_MINT);
       astra_push_item_to_list(rgb, rgb_b);
     }
+
+    /* External SPI2 NOR Flash (PY25Q128HA 16 MiB) */
+    astra_list_item_t *fl_item = astra_new_user_item("SPI Flash", user_flash_init, user_flash_loop, user_clear_input, user_icon);
+    astra_item_set_tone(fl_item, ASTRA_TONE_MINT);
+    astra_item_set_badge(fl_item, badge_flash);
+    astra_push_item_to_list(periph, fl_item);
+    item_flash_menu = fl_item;
   }
 
   /* 2. UART Ports */

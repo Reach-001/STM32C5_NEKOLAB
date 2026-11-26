@@ -26,7 +26,7 @@
 
 | 顶层入口 | 内容与外设测试功能 |
 | --- | --- |
-| **Peripherals** | 按单外设独立操作窗口组织：<br>• `ADC PA2`：实时电压、原始值、进度条与 36 点趋势折线图，按下手动采样<br>• `PWM`：`PWM Output`（开关）、`PWM Hz`（100 Hz – 50 kHz 真实 TIM12 调频）、`PWM Duty`（0–100%，步进 1% + 加速度）<br>• `Buzzer`：`Tone`（进入选择 `Do - Si` 七音阶 C7–B7 实时试听 / `Custom Hz` 200–8000 Hz 步进 1 Hz + 加速度）、`Volume`（0–100%，步进 1% + 加速度）、`Boot SFX`（开机非阻塞音效预设：`Off` / `DJI` 默认 / `Triad` / `Ding` / `Astra` / `ESC`，切换实时试听）、`Play Beep`<br>• `RGB LED`：`Color`（Red/Green/Blue/Off 上下拨轮实时切色）、`Brightness`（0–100%，步进 1% + 加速度） |
+| **Peripherals** | 按单外设独立操作窗口组织：<br>• `ADC PA2`：实时电压、原始值、进度条与 36 点趋势折线图，按下手动采样<br>• `PWM`：`PWM Output`（开关）、`PWM Hz`（100 Hz – 50 kHz 真实 TIM12 调频）、`PWM Duty`（0–100%，步进 1% + 加速度）<br>• `Buzzer`：`Tone`（进入选择 `Do - Si` 七音阶 C7–B7 实时试听 / `Custom Hz` 200–8000 Hz 步进 1 Hz + 加速度）、`Volume`（0–100%，步进 1% + 加速度）、`Boot SFX`（开机非阻塞音效预设：`Off` / `DJI` 默认 / `Triad` / `Ding` / `Astra` / `ESC`，切换实时试听）、`Play Beep`<br>• `RGB LED`：`Color`（Red/Green/Blue/Off 上下拨轮实时切色）、`Brightness`（0–100%，步进 1% + 加速度）<br>• `SPI Flash`：外部 SPI2 NOR Flash（`PY25Q128HA` 16 MiB）型号、JEDEC ID、64 位 UID 与按下旋钮触发非阻塞 4 KiB 擦写校验 |
 | **UART Ports** | `USART1`（PA9/PA10）、`USART2 DBG`（PA11/PA12 只读监看）、`UART4`（PA0/PA1）、`UART5`（PB13/PB12）。可调端口进入各自操作窗口：行内启停开关、上下拨轮调波特率（9600–921600）与帧格式（8N1/8E1/8O1/8N2）、一键试发 `STM32C5 UART test` 及实时流量统计页 |
 | **TFT & Bench** | `Color Pattern`（彩条与纯色自检）、`Display Test`（旋钮切换红/绿/蓝/白/黑、15 档灰阶与像素网格）、`Full FPS`（全屏 48 MHz SPI 刷新率测试）、`Interlaced`（奇偶行隔行场刷新测试）、`Auto Standby`（无操作自动切入待机仪表盘：`Off / 30s / 60s / 120s`，任意操作无缝唤醒回原页，支持掉电保存） |
 | **Widget Demo** | 集中体验 `Push Info Bar`、`Push Pop-Up`、`Demo Switch`、`Demo Slider` 以及 `Input & Curtain`（沙漏幕布转场 + 编码器计数 + 页内弹窗叠加） |
@@ -51,7 +51,7 @@ USART2 使用 115200、8N1，发送命令时以 CR、LF 或 CRLF 结尾。终端
 | `rgb`、`rgb brightness 35` | 切换板载 RGB 颜色或设置亮度 |
 | `ui prev`、`ui next`、`ui enter`、`ui back` | 从终端远程导航屏幕 |
 | `tft pattern` | 彩条与纯色自检 |
-| `flash` | 显示外部 Flash 状态（新芯片到货前为待测试） |
+| `flash`、`flash test` | 查看外部 SPI2 Flash 型号/JEDEC/UID 与上次自检状态，或启动非阻塞 4 KiB 擦写校验 |
 
 串口中断将输入字节放入固定容量队列，主循环处理命令和输出。菜单和终端通过同一个设备操作接口更新状态和日志。外部 SPI Flash 因型号购买错误暂未测试，运行日志暂保存在 SRAM。
 

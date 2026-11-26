@@ -44,6 +44,7 @@ static unsigned beep_calls;
 static unsigned boot_sound_plays;
 static unsigned ui_tick_calls;
 static unsigned sched_reset_calls;
+static unsigned flash_test_calls;
 static bool silent_restore_flag;
 static uint16_t saved_count;
 static unsigned rgb_next_calls;
@@ -109,6 +110,9 @@ bool device_execute(device_action_t action)
       return true;
     case DEVICE_TFT_PATTERN:
       ++tft_pattern_calls;
+      return true;
+    case DEVICE_FLASH_STATUS:
+      ++flash_test_calls;
       return true;
     default:
       return true;
@@ -185,6 +189,18 @@ bool uart_debug_test_tx(unsigned port)
   uart_sim[port].tx_bytes += 17U;
   return true;
 }
+
+static const ext_flash_info_t mock_flash = {
+  .detected = true,
+  .jedec = { 0x85U, 0x20U, 0x18U },
+  .uid = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 },
+  .capacity_bytes = 16UL * 1024UL * 1024UL,
+  .model_name = "PY25Q128HA",
+  .test_state = EXT_FLASH_TEST_PASS,
+  .test_elapsed_ms = 42U,
+  .test_detail = "R/W Verify OK",
+};
+const ext_flash_info_t *ext_flash_info(void) { return &mock_flash; }
 
 bool tft_dma_enabled(void) { return true; }
 bool tft_dma_busy(void) { return false; }
@@ -448,6 +464,17 @@ int main(void)
   assert(sample.rgb_brightness == 11U);
   ui_input(UI_BACK);  /* Exit RGB LED window */
   advance(300);
+
+  /* Enter SPI Flash window and trigger self-test */
+  ui_input(UI_NEXT);
+  assert(strcmp(astra_selector.selected_item->content, "SPI Flash") == 0);
+  ui_input(UI_ENTER);
+  advance(900);
+  assert(astra_is_in_user_item());
+  ui_input(UI_ENTER);
+  assert(flash_test_calls == 1U && astra_info_bar.is_running);
+  ui_input(UI_BACK);
+  advance(900);
 
   /* Back to root, verify selector returned to Peripherals (index 0) */
   ui_input(UI_BACK);

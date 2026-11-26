@@ -1,4 +1,5 @@
 #include "device.h"
+#include "ext_flash.h"
 #include "main.h"
 #include "settings.h"
 #include "stm32c5xx_ll_adc.h"
@@ -543,6 +544,7 @@ void device_init(void)
   apply_factory_defaults();
   state.adc_ready = adc_init();
   state.rgb_ready = rgb_init();
+  state.flash_ready = ext_flash_init();
 
   app_settings_t saved;
   if (settings_load(&saved))
@@ -587,6 +589,7 @@ void device_poll(uint32_t now)
     (void)device_save_settings();
   }
   settings_poll(now);
+  ext_flash_poll(now);
   rgb_poll();
   adc_poll(now);
   if (now - adc_at >= 1000U)
@@ -807,6 +810,10 @@ bool device_execute(device_action_t action)
         value = state.rgb_index;
         ok = true;
       }
+      break;
+    case DEVICE_FLASH_STATUS:
+      ok = ext_flash_start_selftest();
+      value = state.flash_ready ? 1 : 0;
       break;
     case DEVICE_TFT_PATTERN:
       ok = tft_test_request();

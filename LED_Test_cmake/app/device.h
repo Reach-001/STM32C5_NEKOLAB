@@ -30,7 +30,7 @@ typedef enum {
 } device_action_t;
 
 typedef struct {
-  bool adc_ready, adc_valid, pwm_ready, pwm_on, buzzer_ready, rgb_ready, key_sound;
+  bool adc_ready, adc_valid, pwm_ready, pwm_on, buzzer_ready, rgb_ready, key_sound, flash_ready;
   uint16_t adc_raw, adc_mv;
   uint32_t pwm_freq_hz;
   uint16_t buzzer_custom_hz;

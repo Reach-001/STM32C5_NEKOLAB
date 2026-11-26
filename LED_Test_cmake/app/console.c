@@ -1,5 +1,6 @@
 #include "console.h"
 #include "device.h"
+#include "ext_flash.h"
 #include "scheduler.h"
 #include "tft_test.h"
 #include "ui.h"
@@ -108,8 +109,11 @@ static void print_status(EmbeddedCli *cli)
   {
     embeddedCliPrint(cli, "ADC PA2: unavailable");
   }
-  (void)snprintf(line, sizeof(line), "SPI1 DMA: %s | UART RX errors: %lu | TX dropped: %lu",
-                 tft_dma_enabled() ? "ON" : "OFF", (unsigned long)rx_errors, (unsigned long)tx_dropped);
+  const ext_flash_info_t *fl = ext_flash_info();
+  (void)snprintf(line, sizeof(line), "SPI1 DMA: %s | Flash: %s (%luMB) | UART err: %lu drop: %lu",
+                 tft_dma_enabled() ? "ON" : "OFF", fl->model_name,
+                 (unsigned long)(fl->capacity_bytes >> 20U),
+                 (unsigned long)rx_errors, (unsigned long)tx_dropped);
   embeddedCliPrint(cli, line);
 }
 
@@ -127,6 +131,33 @@ static void print_events(EmbeddedCli *cli)
 
 enum { CMD_STATUS, CMD_ADC, CMD_PWM, CMD_LOG, CMD_BEEP, CMD_RGB, CMD_TFT, CMD_FLASH,
        CMD_PATTERN, CMD_PWM_TOGGLE, CMD_UI, CMD_UART, CMD_TOP };
+
+static void print_flash(EmbeddedCli *cli)
+{
+  const ext_flash_info_t *fl = ext_flash_info();
+  char line[96];
+  if (!fl->detected)
+  {
+    (void)snprintf(line, sizeof(line), "SPI2 Flash: NOT DETECTED (JEDEC %02X %02X %02X)",
+                   (unsigned)fl->jedec[0], (unsigned)fl->jedec[1], (unsigned)fl->jedec[2]);
+    embeddedCliPrint(cli, line);
+    return;
+  }
+  (void)snprintf(line, sizeof(line), "SPI2 Flash: %s | %lu MiB | JEDEC %02X %02X %02X",
+                 fl->model_name, (unsigned long)(fl->capacity_bytes >> 20U),
+                 (unsigned)fl->jedec[0], (unsigned)fl->jedec[1], (unsigned)fl->jedec[2]);
+  embeddedCliPrint(cli, line);
+  (void)snprintf(line, sizeof(line), "UID: %02X%02X%02X%02X%02X%02X%02X%02X",
+                 (unsigned)fl->uid[0], (unsigned)fl->uid[1], (unsigned)fl->uid[2], (unsigned)fl->uid[3],
+                 (unsigned)fl->uid[4], (unsigned)fl->uid[5], (unsigned)fl->uid[6], (unsigned)fl->uid[7]);
+  embeddedCliPrint(cli, line);
+  const char *st = (fl->test_state == EXT_FLASH_TEST_PASS) ? "PASS"
+                 : (fl->test_state == EXT_FLASH_TEST_FAIL) ? "FAIL"
+                 : (fl->test_state == EXT_FLASH_TEST_RUNNING) ? "RUNNING" : "IDLE";
+  (void)snprintf(line, sizeof(line), "Self-test: %s (%s, %lu ms)",
+                 st, fl->test_detail ? fl->test_detail : "-", (unsigned long)fl->test_elapsed_ms);
+  embeddedCliPrint(cli, line);
+}
 
 static void print_top(EmbeddedCli *cli, bool reset)
 {
@@ -392,7 +423,17 @@ static void command(EmbeddedCli *cli, char *args, void *context)
     case CMD_RGB:
       if (arg == NULL) { execute(cli, DEVICE_RGB_NEXT); return; }
       break;
-    case CMD_FLASH: embeddedCliPrint(cli, "External Flash pending replacement"); return;
+    case CMD_FLASH:
+      if (arg == NULL) { print_flash(cli); return; }
+      if (strcmp(arg, "test") == 0)
+      {
+        if (device_execute(DEVICE_FLASH_STATUS))
+          embeddedCliPrint(cli, "SPI Flash self-test started (4KB erase + 256B R/W). Run 'flash' to check.");
+        else
+          embeddedCliPrint(cli, "SPI Flash unavailable or busy.");
+        return;
+      }
+      break;
     case CMD_PATTERN: execute(cli, DEVICE_TFT_PATTERN); return;
     case CMD_PWM_TOGGLE: execute(cli, DEVICE_PWM_TOGGLE); return;
     case CMD_TFT:
@@ -412,7 +453,7 @@ static const CliCommandBinding bindings[] = {
   COMMAND("beep", "beep | beep tone low|mid|high | beep volume 0..100", CMD_BEEP),
   COMMAND("rgb", "rgb | rgb brightness 0..100", CMD_RGB),
   COMMAND("tft", "tft pattern - show TFT color pattern", CMD_TFT),
-  COMMAND("flash", "Show external Flash availability", CMD_FLASH),
+  COMMAND("flash", "flash [test] - inspect SPI2 Flash ID/UID or run R/W test", CMD_FLASH),
   COMMAND("ui", "ui prev|next|enter|back|home - navigate the screen", CMD_UI),
   COMMAND("uart", "uart [1|2|4|5] [on|off|test|baud <rate>|frame <8N1|8E1|8O1|8N2>]", CMD_UART),
   COMMAND("top", "top [reset] - show task execution times and CPU%", CMD_TOP),
