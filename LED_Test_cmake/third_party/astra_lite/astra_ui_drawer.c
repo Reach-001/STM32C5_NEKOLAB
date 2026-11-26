@@ -265,7 +265,7 @@ void astra_draw_list_appearance(void)
   oled_draw_box(0, 0, OLED_WIDTH, LIST_INFO_BAR_HEIGHT);
   astra_driver_set_accent(0, 0, OLED_WIDTH, LIST_INFO_BAR_HEIGHT, header_tone);
   oled_set_draw_color(1);
-  astra_set_font(u8g2_font_helvB14_tr);
+  astra_set_font(ASTRA_FONT_TITLE);
   oled_draw_UTF8(LIST_ITEM_LEFT_MARGIN, 18, parent->content != NULL ? parent->content : "STM32C5");
   oled_draw_H_line(0, (int16_t)(LIST_INFO_BAR_HEIGHT - 2), OLED_WIDTH);
   astra_set_font(u8g2_font_my_chinese);

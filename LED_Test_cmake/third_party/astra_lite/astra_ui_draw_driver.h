@@ -39,10 +39,12 @@ typedef enum {
 } astra_tone_t;
 
 extern u8g2_t astra_u8g2;
-extern const uint8_t u8g2_font_10x20_mr[];
-extern const uint8_t u8g2_font_helvB14_tr[];
+extern const uint8_t u8g2_font_jbm_17_tr[];
+extern const uint8_t u8g2_font_jbm_19b_tr[];
 
-#define u8g2_font_my_chinese u8g2_font_10x20_mr
+#define ASTRA_FONT_BODY      u8g2_font_jbm_17_tr
+#define ASTRA_FONT_TITLE     u8g2_font_jbm_19b_tr
+#define u8g2_font_my_chinese ASTRA_FONT_BODY
 
 void astra_ui_driver_init(void);
 void astra_driver_clear_canvas(void);

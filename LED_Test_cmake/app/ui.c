@@ -301,9 +301,9 @@ static void draw_page_header(const char *title, astra_tone_t tone)
 {
   astra_driver_set_accent(0, 0, LCD_WIDTH, HEADER_LINE + 1, tone);
   oled_set_draw_color(1);
-  astra_set_font(u8g2_font_helvB14_tr);
+  astra_set_font(ASTRA_FONT_TITLE);
   oled_draw_str(MARGIN, 18, title);
-  astra_set_font(u8g2_font_10x20_mr);
+  astra_set_font(ASTRA_FONT_BODY);
   char meter[14];
   snprintf(meter, sizeof(meter), "%u FPS", current_fps);
   draw_right_str(LCD_WIDTH - MARGIN, 18, meter);
@@ -314,7 +314,7 @@ static void draw_page_footer(const char *left, const char *right)
 {
   astra_driver_set_accent(0, FOOTER_LINE, LCD_WIDTH, LCD_HEIGHT - FOOTER_LINE, ASTRA_TONE_SLATE);
   oled_set_draw_color(1);
-  astra_set_font(u8g2_font_10x20_mr);
+  astra_set_font(ASTRA_FONT_BODY);
   oled_draw_H_line(MARGIN, FOOTER_LINE, LCD_WIDTH - 2 * MARGIN);
   if (left != NULL && left[0] != '\0') oled_draw_str(MARGIN, 131, left);
   if (right != NULL && right[0] != '\0') draw_right_str(LCD_WIDTH - MARGIN, 131, right);
@@ -322,7 +322,7 @@ static void draw_page_footer(const char *left, const char *right)
 
 static void draw_status_row(int16_t y, const char *label, const char *value, astra_tone_t tone)
 {
-  astra_set_font(u8g2_font_10x20_mr);
+  astra_set_font(ASTRA_FONT_BODY);
   oled_set_draw_color(1);
   oled_draw_str(MARGIN, y, label);
   astra_driver_set_accent(108, (int16_t)(y - 13), LCD_WIDTH - 108, 16, tone);
@@ -874,11 +874,11 @@ static void user_adc_loop(void)
   if (s->adc_valid)
   {
     astra_driver_set_accent(MARGIN, 28, 118, 22, ASTRA_TONE_BLUE);
-    astra_set_font(u8g2_font_helvB14_tr);
+    astra_set_font(ASTRA_FONT_TITLE);
     snprintf(buf, sizeof(buf), "%u mV", (unsigned)s->adc_mv);
     oled_draw_str(MARGIN, 44, buf);
 
-    astra_set_font(u8g2_font_10x20_mr);
+    astra_set_font(ASTRA_FONT_BODY);
     snprintf(buf, sizeof(buf), "%u/4095", (unsigned)s->adc_raw);
     draw_right_str(LCD_WIDTH - MARGIN, 44, buf);
 
@@ -1043,7 +1043,7 @@ static void user_display_loop(void)
         astra_driver_set_accent(x, 42, cols, 48, (astra_tone_t)(ASTRA_TONE_GRAY_BASE + i));
         oled_draw_box(x, 42, cols, 48);
       }
-      astra_set_font(u8g2_font_10x20_mr);
+      astra_set_font(ASTRA_FONT_BODY);
       oled_draw_str(MARGIN, 108, "BLACK");
       draw_right_str(LCD_WIDTH - MARGIN, 108, "WHITE");
       break;
@@ -1090,7 +1090,7 @@ static void user_bench_loop(void)
   oled_set_draw_color(1);
   oled_draw_box(0, 0, LCD_WIDTH, LCD_HEIGHT);
   oled_set_draw_color(2);
-  astra_set_font(u8g2_font_helvB14_tr);
+  astra_set_font(ASTRA_FONT_TITLE);
   oled_draw_str(MARGIN, 26, benchmark_interlaced ? "INTERLACED 48M" : "FULL FPS 48M");
 
   char buf[24];
@@ -1101,7 +1101,7 @@ static void user_bench_loop(void)
     snprintf(buf, sizeof(buf), "%u FRAMES/s", current_fps / 2U);
     oled_draw_str(MARGIN, 84, buf);
   }
-  astra_set_font(u8g2_font_10x20_mr);
+  astra_set_font(ASTRA_FONT_BODY);
   oled_draw_str(MARGIN, 127, "USER: Back");
   oled_set_draw_color(1);
 }
