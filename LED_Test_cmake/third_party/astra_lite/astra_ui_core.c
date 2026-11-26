@@ -152,9 +152,18 @@ void astra_refresh_selector_position(void)
   const int16_t baseline_offset = (SELECTOR_HEIGHT + oled_get_str_height()) / 2;
   astra_selector.y_selector_trg = astra_selector.selected_item->y_list_item_trg - (float)baseline_offset;
 
-  if (astra_selector.selected_item->type == switch_item || astra_selector.selected_item->type == slider_item)
+  if (astra_selector.selected_item->type == slider_item)
   {
     astra_selector.w_selector_trg = (float)(OLED_WIDTH - LIST_ITEM_LEFT_MARGIN - 16);
+  }
+  else if (astra_selector.selected_item->type == switch_item)
+  {
+    /* Stop cleanly before the right-side 30x14 capsule switch (x=194, color col 24 = x 192)
+     * so the switch keeps its un-inverted MINT (ON) / SLATE (OFF) visual identity even when focused. */
+    int16_t w = 16 + oled_get_UTF8_width(astra_selector.selected_item->content) + 6;
+    const int16_t max_w = 192 - LIST_ITEM_LEFT_MARGIN - 10;
+    if (w > max_w) w = max_w;
+    astra_selector.w_selector_trg = (float)w;
   }
   else
   {

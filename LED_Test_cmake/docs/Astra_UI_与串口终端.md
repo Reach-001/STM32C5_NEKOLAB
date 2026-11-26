@@ -18,7 +18,7 @@
 3. **右侧平滑滚动条**：从分割线下方开始，带上下箭头端帽与居中防滑纹。
 4. **顶部滑入信息栏（Info Bar）**：`astra_push_info_bar()`，带阴影、黑边遮罩、底边倒角线与动态宽度动画，用于开关切换、取消操作等轻量反馈。
 5. **居中滑入弹窗（Pop-Up）**：`astra_push_pop_up()`，带阴影、黑边遮罩与自适应宽度圆角卡片，用于参数保存确认、蜂鸣试听、串口发送回执及告警提示。
-6. **行内开关、枚举循环与滑块进度条**：开关项右侧直接显示拨动状态框；枚举类参数（色系、开机音效、音阶、波特率、帧格式、PWM 频率）支持首尾循环；连续数值参数（占空比、音量、亮度、自定义频率）进入编辑态后在行底叠加 2 px 实时进度条，旋转实时生效到硬件，按下确认并落盘，按 USER 静默取消回滚。
+6. **行内胶囊开关、枚举循环与滑块进度条**：开关项采用右侧独立色区的 `30×14 px` 圆角胶囊（ON 为实心青绿胶囊 + 右圆钮 + `|`；OFF 为空心冷灰描边 + 左圆钮 + `o`，选中高亮条不覆盖开关色区，开/关状态一眼可辨）；枚举类参数（色系、开机音效、音阶、波特率、帧格式、PWM 频率）支持首尾循环；连续数值参数（占空比、音量、亮度、自定义频率）进入编辑态后在行底叠加 2 px 实时进度条，旋转实时生效到硬件，按下确认并落盘，按 USER 静默取消回滚。
 7. **自定义页沙漏幕布转场与 2×2 待机仪表盘**：进入/退出 `user_item` 时落下带像素沙漏与棋盘格下沿的全屏幕布；`Standby View` 采用 2×2 圆角仪器卡片集中展示 ADC 电压、PWM 状态、RGB 实色/亮度与运行时间；`System Info` 支持旋钮二次确认恢复出厂默认参数。
 8. **可选旋钮按键微音效（Key Sound）**：在 `Buzzer → Key Sound` 中可启停（支持掉电保存），旋钮步进、确定与返回提供轻脆短鸣反馈且不打断开机旋律或手动试听。
 
@@ -28,7 +28,7 @@
 | --- | --- |
 | **Peripherals** | 按单外设独立操作窗口组织：<br>• `ADC PA2`：实时电压、原始值、进度条与 36 点趋势折线图，按下手动采样<br>• `PWM`：`PWM Output`（开关）、`PWM Hz`（100 Hz – 50 kHz 真实 TIM12 调频）、`PWM Duty`（0–100%，步进 1% + 加速度）<br>• `Buzzer`：`Tone`（进入选择 `Do - Si` 七音阶 C7–B7 实时试听 / `Custom Hz` 200–8000 Hz 步进 1 Hz + 加速度）、`Volume`（0–100%，步进 1% + 加速度）、`Boot SFX`（开机非阻塞音效预设：`Off` / `DJI` 默认 / `Triad` / `Ding` / `Astra` / `ESC`，切换实时试听）、`Play Beep`<br>• `RGB LED`：`Color`（Red/Green/Blue/Off 上下拨轮实时切色）、`Brightness`（0–100%，步进 1% + 加速度）<br>• `SPI Flash`：外部 SPI2 NOR Flash（`PY25Q128HA` 16 MiB）型号、JEDEC ID、64 位 UID 与按下旋钮触发非阻塞 4 KiB 擦写校验 |
 | **UART Ports** | `USART1`（PA9/PA10）、`USART2 DBG`（PA11/PA12 只读监看）、`UART4`（PA0/PA1）、`UART5`（PB13/PB12）。可调端口进入各自操作窗口：行内启停开关、上下拨轮调波特率（9600–921600）与帧格式（8N1/8E1/8O1/8N2）、一键试发 `STM32C5 UART test` 及实时流量统计页 |
-| **TFT & Bench** | `Color Pattern`（彩条与纯色自检）、`Display Test`（旋钮切换红/绿/蓝/白/黑、15 档灰阶与像素网格）、`Full FPS`（全屏 48 MHz SPI 刷新率测试）、`Interlaced`（奇偶行隔行场刷新测试）、`Auto Standby`（无操作自动切入待机仪表盘：`Off / 30s / 60s / 120s`，任意操作无缝唤醒回原页，支持掉电保存） |
+| **TFT & Bench** | `Color Pattern`（彩条与纯色自检）、`Display Test`（旋钮切换红/绿/蓝/白/黑、15 档灰阶与像素网格）、`Full FPS`（全屏 48 MHz SPI 刷新率测试）、`Interlaced`（奇偶行隔行场刷新测试）、`Auto Standby`（无操作自动切入待机仪表盘：`Off / 30s / 60s / 120s`，任意操作无缝唤醒回原页，支持掉电保存）、`Language / 界面语言`（`中文` / `English` 实时切换并掉电保存；若外置 Flash 尚未烧录字库则自动回退英文） |
 | **Widget Demo** | 集中体验 `Push Info Bar`、`Push Pop-Up`、`Demo Switch`、`Demo Slider` 以及 `Input & Curtain`（沙漏幕布转场 + 编码器计数 + 页内弹窗叠加） |
 | **System Info** | 旋钮翻页切换双视图：<br>• `1/2 SYSTEM`：运行时间、串口错误计数、片内 Flash 参数存档状态（`NVM CFG`）、SPI1 DMA 状态，旋钮二次确认恢复出厂默认参数<br>• `2/2 TASK TOP`：板载实时裸机调度器剖析（各任务峰值耗时 µs + CPU% 进度条，按下旋钮清零统计） |
 | **Standby View** | 退出至待机总览仪表盘，集中显示 CPU、ADC、PWM、RGB 与运行时间，短按旋钮重新进入 Astra UI Lite |
@@ -51,9 +51,23 @@ USART2 使用 115200、8N1，发送命令时以 CR、LF 或 CRLF 结尾。终端
 | `rgb`、`rgb brightness 35` | 切换板载 RGB 颜色或设置亮度 |
 | `ui prev`、`ui next`、`ui enter`、`ui back` | 从终端远程导航屏幕 |
 | `tft pattern` | 彩条与纯色自检 |
-| `flash`、`flash test` | 查看外部 SPI2 Flash 型号/JEDEC/UID 与上次自检状态，或启动非阻塞 4 KiB 擦写校验 |
+| `flash`、`flash test`、`flash upload` | 查看外部 SPI2 Flash 型号/JEDEC/UID、自检状态与外置中文字库状态（`CN Font`），启动非阻塞 4 KiB 擦写校验，或进入二进制字库烧录模式 |
 
-串口中断将输入字节放入固定容量队列，主循环处理命令和输出。菜单和终端通过同一个设备操作接口更新状态和日志。外部 SPI Flash 因型号购买错误暂未测试，运行日志暂保存在 SRAM。
+串口中断将输入字节放入固定容量队列，主循环处理命令和输出。菜单和终端通过同一个设备操作接口更新状态和日志。运行日志保存在 SRAM，外置 16 MiB `PY25Q128HA`（SPI2 @ 18 MHz Fast Read `0x0B`）用于存储全量中文字库（地址 `0x000000–0x1347FF`，约 `1.20 MiB`，仅占 7.5% 容量），剩余 ~14.8 MiB 可自由扩展图标、图片或日志存储。
+
+## 外置 Flash 全量中文字库与双语 UI
+
+- **字库格式（`CNF1`）**：由 [flash_cn_font.py](../scripts/flash_cn_font.py) 从 `MapleMonoNormal-NF-CN-Medium.ttf` 离线光栅化全部 **20,992** 个 Unicode 常用汉字（`U+4E00..U+9FFF`），默认 20×20（19 px）1-bit MSB-first 位图（60 字节/字，兼容 16×16），总计 `1.20 MiB`，带 32 字节 CRC32 文件头，O(1) 直接寻址。
+- **混合渲染与 64 槽 LRU 缓存**（[ext_font.c](../app/ext_font.c)、[astra_ui_draw_driver.c](../third_party/astra_lite/astra_ui_draw_driver.c)）：ASCII 字符继续由片内 `JetBrains Maple Mono` 渲染，UTF-8 汉字按需通过 SPI2 18 MHz 读取外置 Flash 并缓存在 64 槽 RAM LRU 缓存（约 4.3 KiB SRAM）中，命中后 0 SPI 开销，且完整支持 U8g2 裁剪窗与反色选择器 XOR 渲染。
+- **串口烧录字库**（约 60–75 秒，CRC32 逐页校验）：
+
+```sh
+python3 scripts/flash_cn_font.py \
+  --ttf ~/Library/Fonts/MapleMonoNormal-NF-CN-Medium.ttf \
+  --port /dev/cu.usbmodemb7024c583
+```
+
+烧录完成后设备立即自动识别 `CNF1` 字库，无需重启即可呈现中文界面；在 `屏幕与设置 → 界面语言` 中可随时切换 `中文 / English` 并持久化到片内 Bank 2 Page 15。
 
 ## 掉电参数保存（片内 Flash）
 

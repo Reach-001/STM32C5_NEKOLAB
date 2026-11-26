@@ -400,20 +400,33 @@ void astra_draw_list_item(void)
     if (item->type == switch_item)
     {
       astra_switch_item_t *sw = astra_to_switch_item(item);
-      const int16_t sx = OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN - 14;
-      const int16_t sy = (int16_t)(y_mid - 5);
-      astra_driver_set_accent((int16_t)(sx - 2), (int16_t)(sy - 2), 22, 15,
-                              *(sw->value) ? ASTRA_TONE_MINT : ASTRA_TONE_SLATE);
-      oled_draw_frame(sx, sy, 17, 11);
-      if (*(sw->value))
+      /* True semicircular 31x15 stadium pill (r=7) aligned on 8px color-grid boundary (x=194..224 -> cols 24..28):
+       * ON  = solid bright MINT stadium + round dark circular knob right (r=5) + bold '|' left
+       * OFF = hollow SLATE stadium outline + round solid knob left (r=4) + 'o' ring right (r=3) */
+      const int16_t sx = 194;
+      const int16_t r = 7;
+      const int16_t w = 31;
+      const int16_t lx = (int16_t)(sx + r);
+      const int16_t rx = (int16_t)(sx + w - 1 - r);
+      const bool on = *(sw->value);
+      astra_driver_set_accent(192, y_top, (int16_t)(OLED_WIDTH - 192 - 6), SELECTOR_HEIGHT,
+                              on ? ASTRA_TONE_MINT : ASTRA_TONE_SLATE);
+      if (on)
       {
-        oled_draw_box((int16_t)(sx + 10), (int16_t)(sy + 2), 5, 7);
-        oled_draw_pixel((int16_t)(sx + 4), (int16_t)(sy + 5));
+        oled_set_draw_color(1);
+        astra_drv_draw_pill_box(sx, y_mid, w, r);
+        oled_set_draw_color(0);
+        astra_drv_draw_disc(rx, y_mid, 5);
+        oled_draw_V_line((int16_t)(sx + 8), (int16_t)(y_mid - 3), 7);
+        oled_draw_V_line((int16_t)(sx + 9), (int16_t)(y_mid - 3), 7);
+        oled_set_draw_color(1);
       }
       else
       {
-        oled_draw_box((int16_t)(sx + 2), (int16_t)(sy + 2), 5, 7);
-        oled_draw_pixel((int16_t)(sx + 12), (int16_t)(sy + 5));
+        oled_set_draw_color(1);
+        astra_drv_draw_pill_frame(sx, y_mid, w, r);
+        astra_drv_draw_disc(lx, y_mid, 4);
+        oled_draw_circle((int16_t)(rx - 1), y_mid, 3);
       }
     }
     else if (item->type == slider_item)
@@ -563,8 +576,11 @@ void astra_draw_selector(void)
   }
   const int16_t accent_top = (y < LIST_INFO_BAR_HEIGHT) ? LIST_INFO_BAR_HEIGHT : y;
   const int16_t accent_h = (int16_t)((y + h) - accent_top);
-  if (accent_h > 0)
-    astra_driver_set_accent(x, accent_top, (int16_t)(w + 10), accent_h, tone);
+  int16_t accent_w = (int16_t)(w + 10);
+  if (astra_selector.selected_item->type == switch_item && x + accent_w > 192)
+    accent_w = (int16_t)(192 - x);
+  if (accent_h > 0 && accent_w > 0)
+    astra_driver_set_accent(x, accent_top, accent_w, accent_h, tone);
 
   /* Signature Astra Lite XOR highlight pill (1 px chamfered corners) */
   oled_set_draw_color(2);

@@ -37,6 +37,7 @@ static device_state_t sample = {
   .buzzer_volume = 60,
   .boot_sound = DEVICE_BOOT_SOUND_DJI,
   .auto_standby = DEVICE_STANDBY_60S,
+  .language = DEVICE_LANG_ZH,
   .adc_sample_at = 100
 };
 
@@ -45,6 +46,7 @@ static unsigned boot_sound_plays;
 static unsigned ui_tick_calls;
 static unsigned sched_reset_calls;
 static unsigned flash_test_calls;
+static bool mock_cn_font_ready;
 static bool silent_restore_flag;
 static uint16_t saved_count;
 static unsigned rgb_next_calls;
@@ -150,6 +152,8 @@ const char *device_auto_standby_name(unsigned preset)
   static const char *const names[DEVICE_STANDBY_COUNT] = { "Off", "30s", "60s", "120s" };
   return preset < DEVICE_STANDBY_COUNT ? names[preset] : "60s";
 }
+bool device_set_language(unsigned lang) { sample.language = (uint8_t)lang; return true; }
+bool device_use_chinese(void) { return sample.language == DEVICE_LANG_ZH && mock_cn_font_ready; }
 void device_play_ui_tick(device_ui_tick_t kind) { (void)kind; if (sample.key_sound) ++ui_tick_calls; }
 void device_set_silent_restore(bool silent) { silent_restore_flag = silent; }
 bool device_save_settings(void) { ++saved_count; return true; }
@@ -201,6 +205,24 @@ static const ext_flash_info_t mock_flash = {
   .test_detail = "R/W Verify OK",
 };
 const ext_flash_info_t *ext_flash_info(void) { return &mock_flash; }
+
+static const uint8_t mock_cjk_glyph[EXT_FONT_MAX_BYTES] = {
+  0xFF, 0xFF, 0xF0, 0x80, 0x00, 0x10, 0x80, 0x00, 0x10, 0x9F, 0xFF, 0x90,
+  0x90, 0x00, 0x90, 0x90, 0x00, 0x90, 0x9F, 0xFF, 0x90, 0x80, 0x00, 0x10,
+  0x80, 0x00, 0x10, 0x9F, 0xFF, 0x90, 0x81, 0x80, 0x10, 0x81, 0x80, 0x10,
+  0x81, 0x80, 0x10, 0x81, 0x80, 0x10, 0x80, 0x00, 0x10, 0x80, 0x00, 0x10,
+  0x80, 0x00, 0x10, 0x80, 0x00, 0x10, 0x80, 0x00, 0x10, 0xFF, 0xFF, 0xF0,
+};
+bool ext_font_ready(void) { return mock_cn_font_ready; }
+uint32_t ext_font_glyph_count(void) { return mock_cn_font_ready ? 20992U : 0U; }
+uint8_t ext_font_width(void) { return 20U; }
+uint8_t ext_font_height(void) { return 20U; }
+uint8_t ext_font_ascent(void) { return 16U; }
+uint8_t ext_font_stride(void) { return 3U; }
+const uint8_t *ext_font_get_glyph(uint32_t cp)
+{
+  return (mock_cn_font_ready && cp >= 0x4E00U && cp <= 0x9FFFU) ? mock_cjk_glyph : NULL;
+}
 
 bool tft_dma_enabled(void) { return true; }
 bool tft_dma_busy(void) { return false; }
@@ -660,6 +682,15 @@ int main(void)
   assert(count_non_bg_pixels() > 400U);
   ui_input(UI_NEXT); /* Any interaction wakes right back to index 1 */
   assert(in_astra && !auto_standby_active && astra_selector.selected_index == 1U);
+
+  /* Verify dynamic external-Flash Chinese localization + live EN/ZH switching */
+  mock_cn_font_ready = true;
+  advance(200);
+  assert(strcmp(astra_get_root_list()->child_list_item[0]->content, "外设控制") == 0);
+  assert(count_non_bg_pixels() > 500U);
+  (void)device_set_language(DEVICE_LANG_EN);
+  advance(200);
+  assert(strcmp(astra_get_root_list()->child_list_item[0]->content, "Peripherals") == 0);
 
   /* Verify settings persistence hooks were invoked on confirms */
   assert(saved_count >= 10U);

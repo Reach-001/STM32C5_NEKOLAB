@@ -3,6 +3,7 @@
 //
 
 #include "astra_ui_draw_driver.h"
+#include "ext_font.h"
 
 #include <string.h>
 
@@ -90,6 +91,40 @@ void astra_drv_draw_circle(int16_t x, int16_t y, int16_t r)
   if (r <= 0) return;
   if (x + r < 0 || x - r >= OLED_WIDTH || y + r < 0 || y - r >= OLED_HEIGHT) return;
   u8g2_DrawCircle(&astra_u8g2, (u8g2_uint_t)x, (u8g2_uint_t)y, (u8g2_uint_t)r, U8G2_DRAW_ALL);
+}
+
+void astra_drv_draw_disc(int16_t x, int16_t y, int16_t r)
+{
+  if (r <= 0) return;
+  if (x + r < 0 || x - r >= OLED_WIDTH || y + r < 0 || y - r >= OLED_HEIGHT) return;
+  u8g2_DrawDisc(&astra_u8g2, (u8g2_uint_t)x, (u8g2_uint_t)y, (u8g2_uint_t)r, U8G2_DRAW_ALL);
+}
+
+void astra_drv_draw_pill_box(int16_t x, int16_t cy, int16_t w, int16_t r)
+{
+  if (r <= 0 || w < 2 * r + 1) return;
+  if (x + w <= 0 || x >= OLED_WIDTH || cy + r < 0 || cy - r >= OLED_HEIGHT) return;
+  const int16_t lx = (int16_t)(x + r);
+  const int16_t rx = (int16_t)(x + w - 1 - r);
+  u8g2_DrawDisc(&astra_u8g2, (u8g2_uint_t)lx, (u8g2_uint_t)cy, (u8g2_uint_t)r,
+                U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_LOWER_LEFT);
+  u8g2_DrawDisc(&astra_u8g2, (u8g2_uint_t)rx, (u8g2_uint_t)cy, (u8g2_uint_t)r,
+                U8G2_DRAW_UPPER_RIGHT | U8G2_DRAW_LOWER_RIGHT);
+  astra_drv_draw_box(lx, (int16_t)(cy - r), (int16_t)(rx - lx + 1), (int16_t)(2 * r + 1));
+}
+
+void astra_drv_draw_pill_frame(int16_t x, int16_t cy, int16_t w, int16_t r)
+{
+  if (r <= 0 || w < 2 * r + 1) return;
+  if (x + w <= 0 || x >= OLED_WIDTH || cy + r < 0 || cy - r >= OLED_HEIGHT) return;
+  const int16_t lx = (int16_t)(x + r);
+  const int16_t rx = (int16_t)(x + w - 1 - r);
+  u8g2_DrawCircle(&astra_u8g2, (u8g2_uint_t)lx, (u8g2_uint_t)cy, (u8g2_uint_t)r,
+                  U8G2_DRAW_UPPER_LEFT | U8G2_DRAW_LOWER_LEFT);
+  u8g2_DrawCircle(&astra_u8g2, (u8g2_uint_t)rx, (u8g2_uint_t)cy, (u8g2_uint_t)r,
+                  U8G2_DRAW_UPPER_RIGHT | U8G2_DRAW_LOWER_RIGHT);
+  astra_drv_draw_h_line(lx, (int16_t)(cy - r), (int16_t)(rx - lx + 1));
+  astra_drv_draw_h_line(lx, (int16_t)(cy + r), (int16_t)(rx - lx + 1));
 }
 
 void astra_drv_draw_box(int16_t x, int16_t y, int16_t w, int16_t h)
@@ -181,14 +216,138 @@ void astra_drv_draw_bmp(int16_t x, int16_t y, int16_t w, int16_t h, const uint8_
   u8g2_DrawXBM(&astra_u8g2, (u8g2_uint_t)x, (u8g2_uint_t)y, (u8g2_uint_t)w, (u8g2_uint_t)h, bitmap);
 }
 
+static uint32_t utf8_next_cp(const char **p)
+{
+  const uint8_t *s = (const uint8_t *)(*p);
+  const uint8_t c0 = s[0];
+  if (c0 == 0U) return 0U;
+  if (c0 < 0x80U)
+  {
+    *p += 1;
+    return c0;
+  }
+  if ((c0 & 0xE0U) == 0xC0U && (s[1] & 0xC0U) == 0x80U)
+  {
+    *p += 2;
+    return ((uint32_t)(c0 & 0x1FU) << 6U) | (uint32_t)(s[1] & 0x3FU);
+  }
+  if ((c0 & 0xF0U) == 0xE0U && (s[1] & 0xC0U) == 0x80U && (s[2] & 0xC0U) == 0x80U)
+  {
+    *p += 3;
+    return ((uint32_t)(c0 & 0x0FU) << 12U) | ((uint32_t)(s[1] & 0x3FU) << 6U) | (uint32_t)(s[2] & 0x3FU);
+  }
+  *p += 1;
+  return '?';
+}
+
+static uint16_t map_cjk_punct(uint32_t cp)
+{
+  switch (cp)
+  {
+    case 0xFF0CU: return ',';  /* ， */
+    case 0x3002U: return '.';  /* 。 */
+    case 0xFF1AU: return ':';  /* ： */
+    case 0xFF01U: return '!';  /* ！ */
+    case 0xFF1FU: return '?';  /* ？ */
+    case 0xFF08U: return '(';  /* （ */
+    case 0xFF09U: return ')';  /* ） */
+    case 0x3010U: return '[';  /* 【 */
+    case 0x3011U: return ']';  /* 】 */
+    case 0x3001U: return '/';  /* 、 */
+    case 0x00B7U: return '.';  /* · */
+    case 0x2014U: return '-';  /* — */
+    default:      return 0U;
+  }
+}
+
+int16_t astra_drv_utf8_width(const char *str)
+{
+  if (str == NULL) return 0;
+  int16_t width = 0;
+  const char *p = str;
+  while (*p != '\0')
+  {
+    const uint32_t cp = utf8_next_cp(&p);
+    if (cp == 0U) break;
+    if (cp < 0x80U)
+    {
+      char tmp[2] = { (char)cp, '\0' };
+      width = (int16_t)(width + (int16_t)u8g2_GetStrWidth(&astra_u8g2, tmp));
+    }
+    else
+    {
+      const uint16_t punct = map_cjk_punct(cp);
+      if (punct != 0U)
+      {
+        char tmp[2] = { (char)punct, '\0' };
+        width = (int16_t)(width + (int16_t)u8g2_GetStrWidth(&astra_u8g2, tmp));
+      }
+      else
+      {
+        width = (int16_t)(width + (int16_t)ext_font_width());
+      }
+    }
+  }
+  return width;
+}
+
 void astra_drv_draw_str(int16_t x, int16_t y, const char *str)
 {
-  if (str == NULL) return;
-  u8g2_DrawStr(&astra_u8g2, (u8g2_uint_t)x, (u8g2_uint_t)y, str);
+  astra_drv_draw_utf8(x, y, str);
 }
 
 void astra_drv_draw_utf8(int16_t x, int16_t y, const char *str)
 {
   if (str == NULL) return;
-  u8g2_DrawUTF8(&astra_u8g2, (u8g2_uint_t)x, (u8g2_uint_t)y, str);
+  int16_t cur_x = x;
+  const char *p = str;
+  const int16_t fw = (int16_t)ext_font_width();
+  const int16_t fh = (int16_t)ext_font_height();
+  const int16_t fa = (int16_t)ext_font_ascent();
+  const uint8_t stride = ext_font_stride();
+  while (*p != '\0')
+  {
+    const uint32_t cp = utf8_next_cp(&p);
+    if (cp == 0U) break;
+    if (cp < 0x80U)
+    {
+      const u8g2_uint_t adv = u8g2_DrawGlyph(&astra_u8g2, (u8g2_uint_t)cur_x, (u8g2_uint_t)y, (uint16_t)cp);
+      cur_x = (int16_t)(cur_x + (int16_t)adv);
+      continue;
+    }
+    const uint16_t punct = map_cjk_punct(cp);
+    if (punct != 0U)
+    {
+      const u8g2_uint_t adv = u8g2_DrawGlyph(&astra_u8g2, (u8g2_uint_t)cur_x, (u8g2_uint_t)y, punct);
+      cur_x = (int16_t)(cur_x + (int16_t)adv);
+      continue;
+    }
+
+    const uint8_t *bmp = ext_font_get_glyph(cp);
+    if (bmp != NULL)
+    {
+      const int16_t top_y = (int16_t)(y - fa);
+      for (int16_t row = 0; row < fh; ++row)
+      {
+        const int16_t py = (int16_t)(top_y + row);
+        if (py < 0 || py >= OLED_HEIGHT) continue;
+        const uint8_t *rptr = bmp + (unsigned)row * stride;
+        for (int16_t col = 0; col < fw; ++col)
+        {
+          if ((rptr[(unsigned)col >> 3U] & (0x80U >> ((unsigned)col & 7U))) != 0U)
+          {
+            const int16_t px = (int16_t)(cur_x + col);
+            if (px >= 0 && px < OLED_WIDTH)
+              u8g2_DrawPixel(&astra_u8g2, (u8g2_uint_t)px, (u8g2_uint_t)py);
+          }
+        }
+      }
+    }
+    else
+    {
+      /* Missing glyph fallback box */
+      astra_drv_draw_frame((int16_t)(cur_x + 2), (int16_t)(y - 12), 12, 12);
+    }
+    cur_x = (int16_t)(cur_x + fw);
+  }
 }

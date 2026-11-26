@@ -19,7 +19,7 @@
 | 旋钮 / 按键 | 旋钮两相 PA8、PB14（EXTI），旋钮按键与 USER 键轮询消抖 |
 | UART | USART2（PA11/PA12）为调试终端；USART1、UART4、UART5 可在屏幕或终端中启停与调参 |
 | ADC / PWM / 蜂鸣器 / RGB | 已测试 |
-| 外部 SPI Flash | `PY25Q128HA`（PUYA 16 MiB，SPI2 PB10/PA7/PB2 + CS PB1），支持 JEDEC/UID 识别与非阻塞 4 KiB 擦写校验 |
+| 外部 SPI Flash | `PY25Q128HA`（PUYA 16 MiB，SPI2 18 MHz Fast Read，PB10/PA7/PB2 + CS PB1），存储全量 20,992 字 `Maple Mono CN` 20×20 汉字库（`1.20 MiB`），支持中/英双语实时切换与非阻塞 4 KiB 擦写校验 |
 
 ## 构建与烧录
 

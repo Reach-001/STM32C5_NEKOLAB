@@ -35,7 +35,7 @@ typedef struct {
   uint32_t pwm_freq_hz;
   uint16_t buzzer_custom_hz;
   uint8_t rgb_index, rgb_brightness, pwm_duty;
-  uint8_t buzzer_tone, buzzer_note, buzzer_volume, boot_sound, auto_standby;
+  uint8_t buzzer_tone, buzzer_note, buzzer_volume, boot_sound, auto_standby, language;
   uint32_t adc_sample_at;
 } device_state_t;
 
@@ -68,6 +68,9 @@ enum {
   DEVICE_STANDBY_60S = 2,
   DEVICE_STANDBY_120S = 3,
   DEVICE_STANDBY_COUNT = 4,
+  DEVICE_LANG_ZH = 0,
+  DEVICE_LANG_EN = 1,
+  DEVICE_LANG_COUNT = 2,
 };
 
 typedef struct {
@@ -103,6 +106,8 @@ bool device_set_key_sound(bool enabled);
 bool device_set_auto_standby(unsigned preset);
 uint32_t device_auto_standby_ms(void);
 const char *device_auto_standby_name(unsigned preset);
+bool device_set_language(unsigned lang);
+bool device_use_chinese(void);
 void device_play_ui_tick(device_ui_tick_t kind);
 void device_set_silent_restore(bool silent);
 bool device_save_settings(void);

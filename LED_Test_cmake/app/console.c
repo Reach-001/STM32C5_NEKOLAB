@@ -1,6 +1,7 @@
 #include "console.h"
 #include "device.h"
 #include "ext_flash.h"
+#include "ext_font.h"
 #include "scheduler.h"
 #include "tft_test.h"
 #include "ui.h"
@@ -24,6 +25,132 @@ static CLI_UINT cli_storage[BYTES_TO_CLI_UINTS(CLI_SIZE)];
 static EmbeddedCli *terminal;
 static uint32_t handled_errors;
 static bool discard_line;
+
+/* Binary external-Flash upload state machine ('flash upload'). */
+enum { UPLOAD_HDR_BYTES = 12U, UPLOAD_MAX_PAYLOAD = 256U, UPLOAD_TIMEOUT_MS = 10000U };
+static bool upload_active;
+static uint8_t upload_state; /* 0=sync0(0xAA), 1=sync1(0x55), 2=hdr(10B), 3=payload */
+static uint8_t upload_hdr[10];
+static uint8_t upload_payload[UPLOAD_MAX_PAYLOAD];
+static uint16_t upload_pos;
+static uint32_t upload_addr;
+static uint16_t upload_len;
+static uint32_t upload_crc;
+static uint32_t upload_last_rx_at;
+
+static uint32_t upload_crc32_calc(uint32_t addr, uint16_t len, const uint8_t *payload)
+{
+  uint8_t meta[6] = {
+    (uint8_t)addr, (uint8_t)(addr >> 8U), (uint8_t)(addr >> 16U), (uint8_t)(addr >> 24U),
+    (uint8_t)len, (uint8_t)(len >> 8U),
+  };
+  uint32_t crc = 0xFFFFFFFFUL;
+  for (size_t i = 0; i < sizeof(meta); ++i)
+  {
+    crc ^= meta[i];
+    for (unsigned b = 0; b < 8U; ++b)
+      crc = (crc >> 1U) ^ (0xEDB88320UL & (uint32_t)-(int32_t)(crc & 1U));
+  }
+  for (size_t i = 0; i < len; ++i)
+  {
+    crc ^= payload[i];
+    for (unsigned b = 0; b < 8U; ++b)
+      crc = (crc >> 1U) ^ (0xEDB88320UL & (uint32_t)-(int32_t)(crc & 1U));
+  }
+  return ~crc;
+}
+
+static void uart_send_raw_byte(uint8_t b)
+{
+  const uint16_t next = (tx_write + 1U) % TX_SIZE;
+  if (next != tx_read)
+  {
+    tx_buffer[tx_write] = b;
+    tx_write = next;
+  }
+}
+
+static void upload_feed_byte(uint8_t ch, uint32_t now)
+{
+  upload_last_rx_at = now;
+  if (upload_state == 0U)
+  {
+    if (ch == 0xAAU) upload_state = 1U;
+    return;
+  }
+  if (upload_state == 1U)
+  {
+    upload_state = (ch == 0x55U) ? 2U : ((ch == 0xAAU) ? 1U : 0U);
+    upload_pos = 0U;
+    return;
+  }
+  if (upload_state == 2U)
+  {
+    upload_hdr[upload_pos++] = ch;
+    if (upload_pos < 10U) return;
+
+    upload_addr = (uint32_t)upload_hdr[0]
+                | ((uint32_t)upload_hdr[1] << 8U)
+                | ((uint32_t)upload_hdr[2] << 16U)
+                | ((uint32_t)upload_hdr[3] << 24U);
+    upload_len  = (uint16_t)upload_hdr[4] | ((uint16_t)upload_hdr[5] << 8U);
+    upload_crc  = (uint32_t)upload_hdr[6]
+                | ((uint32_t)upload_hdr[7] << 8U)
+                | ((uint32_t)upload_hdr[8] << 16U)
+                | ((uint32_t)upload_hdr[9] << 24U);
+
+    if (upload_len > UPLOAD_MAX_PAYLOAD)
+    {
+      uart_send_raw_byte('E');
+      upload_state = 0U;
+      return;
+    }
+    if (upload_len == 0U)
+    {
+      const uint32_t calc = upload_crc32_calc(upload_addr, 0U, upload_payload);
+      upload_state = 0U;
+      if (calc == upload_crc)
+      {
+        upload_active = false;
+        (void)ext_font_init();
+        uart_send_raw_byte('D');
+      }
+      else
+      {
+        uart_send_raw_byte('E');
+      }
+      return;
+    }
+    upload_pos = 0U;
+    upload_state = 3U;
+    return;
+  }
+
+  /* upload_state == 3: receiving payload */
+  upload_payload[upload_pos++] = ch;
+  if (upload_pos < upload_len) return;
+  upload_state = 0U;
+
+  const ext_flash_info_t *fl = ext_flash_info();
+  const uint32_t safe_limit = (fl->capacity_bytes > 4096U) ? (fl->capacity_bytes - 4096U) : 0U;
+  if (upload_crc32_calc(upload_addr, upload_len, upload_payload) != upload_crc
+      || upload_addr >= safe_limit || upload_len > safe_limit - upload_addr)
+  {
+    uart_send_raw_byte('E');
+    return;
+  }
+
+  bool ok = true;
+  if ((upload_addr & 0xFFFU) == 0U)
+  {
+    ok = ext_flash_erase_sector_sync(upload_addr);
+  }
+  if (ok)
+  {
+    ok = ext_flash_write_page_sync(upload_addr, upload_payload, upload_len);
+  }
+  uart_send_raw_byte(ok ? 'K' : 'E');
+}
 
 static void uart_output(EmbeddedCli *cli, char ch)
 {
@@ -154,8 +281,9 @@ static void print_flash(EmbeddedCli *cli)
   const char *st = (fl->test_state == EXT_FLASH_TEST_PASS) ? "PASS"
                  : (fl->test_state == EXT_FLASH_TEST_FAIL) ? "FAIL"
                  : (fl->test_state == EXT_FLASH_TEST_RUNNING) ? "RUNNING" : "IDLE";
-  (void)snprintf(line, sizeof(line), "Self-test: %s (%s, %lu ms)",
-                 st, fl->test_detail ? fl->test_detail : "-", (unsigned long)fl->test_elapsed_ms);
+  (void)snprintf(line, sizeof(line), "Self-test: %s (%s, %lu ms) | CN Font: %s (%lu)",
+                 st, fl->test_detail ? fl->test_detail : "-", (unsigned long)fl->test_elapsed_ms,
+                 ext_font_ready() ? "OK" : "NONE", (unsigned long)ext_font_glyph_count());
   embeddedCliPrint(cli, line);
 }
 
@@ -433,6 +561,22 @@ static void command(EmbeddedCli *cli, char *args, void *context)
           embeddedCliPrint(cli, "SPI Flash unavailable or busy.");
         return;
       }
+      if (strcmp(arg, "upload") == 0)
+      {
+        if (!ext_flash_info()->detected || ext_flash_busy())
+        {
+          embeddedCliPrint(cli, "SPI Flash unavailable or busy.");
+          return;
+        }
+        upload_active = true;
+        upload_state = 0U;
+        upload_pos = 0U;
+        upload_last_rx_at = HAL_GetTick();
+        const char ready_msg[] = "\r\nREADY\r\n";
+        for (size_t i = 0; i < sizeof(ready_msg) - 1U; ++i)
+          uart_send_raw_byte((uint8_t)ready_msg[i]);
+        return;
+      }
       break;
     case CMD_PATTERN: execute(cli, DEVICE_TFT_PATTERN); return;
     case CMD_PWM_TOGGLE: execute(cli, DEVICE_PWM_TOGGLE); return;
@@ -453,7 +597,7 @@ static const CliCommandBinding bindings[] = {
   COMMAND("beep", "beep | beep tone low|mid|high | beep volume 0..100", CMD_BEEP),
   COMMAND("rgb", "rgb | rgb brightness 0..100", CMD_RGB),
   COMMAND("tft", "tft pattern - show TFT color pattern", CMD_TFT),
-  COMMAND("flash", "flash [test] - inspect SPI2 Flash ID/UID or run R/W test", CMD_FLASH),
+  COMMAND("flash", "flash [test|upload] - inspect SPI2 Flash, R/W test, or upload font", CMD_FLASH),
   COMMAND("ui", "ui prev|next|enter|back|home - navigate the screen", CMD_UI),
   COMMAND("uart", "uart [1|2|4|5] [on|off|test|baud <rate>|frame <8N1|8E1|8O1|8N2>]", CMD_UART),
   COMMAND("top", "top [reset] - show task execution times and CPU%", CMD_TOP),
@@ -519,7 +663,7 @@ bool console_init(void)
 
 bool console_busy(void)
 {
-  return rx_read != rx_write || tx_read != tx_write;
+  return upload_active || rx_read != rx_write || tx_read != tx_write;
 }
 
 void console_poll(void)
@@ -544,6 +688,30 @@ void console_poll(void)
     }
     console_report("UART RX overrun. Press Enter, then retry the command.");
   }
+  if (upload_active)
+  {
+    const uint32_t now = HAL_GetTick();
+    if (now - upload_last_rx_at >= UPLOAD_TIMEOUT_MS)
+    {
+      upload_active = false;
+      upload_state = 0U;
+      console_report("Flash upload timed out.");
+    }
+    while (rx_read != rx_write && upload_active)
+    {
+      __DMB();
+      const uint8_t ch = rx_buffer[rx_read];
+      rx_read = (rx_read + 1U) % RX_SIZE;
+      upload_feed_byte(ch, now);
+    }
+    while (tx_read != tx_write && LL_USART_IsActiveFlag_TXE_TXFNF(USART2) != 0U)
+    {
+      LL_USART_TransmitData8(USART2, tx_buffer[tx_read]);
+      ++transmitted_total;
+      tx_read = (tx_read + 1U) % TX_SIZE;
+    }
+    return;
+  }
   for (unsigned i = 0; i < POLL_BUDGET && rx_read != rx_write &&
        handled_errors == rx_errors && (tx_write + TX_SIZE - tx_read) % TX_SIZE < TX_SIZE - 1024U; ++i)
   {
@@ -557,6 +725,7 @@ void console_poll(void)
     }
     embeddedCliReceiveChar(terminal, ch);
     embeddedCliProcess(terminal);
+    if (upload_active) break;
   }
   while (tx_read != tx_write && LL_USART_IsActiveFlag_TXE_TXFNF(USART2) != 0U)
   {

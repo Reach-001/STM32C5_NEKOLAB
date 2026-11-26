@@ -1,5 +1,6 @@
 #include "device.h"
 #include "ext_flash.h"
+#include "ext_font.h"
 #include "main.h"
 #include "settings.h"
 #include "stm32c5xx_ll_adc.h"
@@ -126,6 +127,7 @@ static void build_settings_snapshot(app_settings_t *out)
   }
   out->key_sound_mode = state.key_sound ? 2U : 1U;
   out->standby_mode = (uint8_t)(state.auto_standby + 1U);
+  out->lang_mode = (state.language == DEVICE_LANG_EN) ? 1U : 2U;
 }
 
 static void apply_loaded_settings(const app_settings_t *in)
@@ -169,6 +171,7 @@ static void apply_loaded_settings(const app_settings_t *in)
     state.auto_standby = (uint8_t)(in->standby_mode - 1U);
   else
     state.auto_standby = DEVICE_STANDBY_60S;
+  state.language = (in->lang_mode == 1U) ? DEVICE_LANG_EN : DEVICE_LANG_ZH;
 }
 
 bool device_save_settings(void)
@@ -190,6 +193,7 @@ static void apply_factory_defaults(void)
   state.buzzer_volume = 60U;
   state.boot_sound = DEVICE_BOOT_SOUND_DJI;
   state.auto_standby = DEVICE_STANDBY_60S;
+  state.language = DEVICE_LANG_ZH;
   state.key_sound = true;
   state.rgb_index = 0U;
   state.rgb_brightness = 10U;
@@ -408,6 +412,22 @@ const char *device_auto_standby_name(unsigned preset)
   return preset < DEVICE_STANDBY_COUNT ? names[preset] : "60s";
 }
 
+bool device_set_language(unsigned lang)
+{
+  if (lang >= DEVICE_LANG_COUNT) return false;
+  if (state.language != lang)
+  {
+    state.language = (uint8_t)lang;
+    mark_settings_dirty();
+  }
+  return true;
+}
+
+bool device_use_chinese(void)
+{
+  return state.language == DEVICE_LANG_ZH && ext_font_ready();
+}
+
 void device_play_ui_tick(device_ui_tick_t kind)
 {
   if (!state.buzzer_ready || !state.key_sound || state.buzzer_volume == 0U) return;
@@ -545,6 +565,7 @@ void device_init(void)
   state.adc_ready = adc_init();
   state.rgb_ready = rgb_init();
   state.flash_ready = ext_flash_init();
+  if (state.flash_ready) (void)ext_font_init();
 
   app_settings_t saved;
   if (settings_load(&saved))

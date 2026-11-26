@@ -35,6 +35,8 @@ const ext_flash_info_t *ext_flash_info(void);
 bool ext_flash_busy(void);
 bool ext_flash_start_selftest(void);
 bool ext_flash_read(uint32_t addr, uint8_t *buf, size_t len);
+bool ext_flash_erase_sector_sync(uint32_t addr);
+bool ext_flash_write_page_sync(uint32_t addr, const uint8_t *data, size_t len);
 
 #ifdef __cplusplus
 }

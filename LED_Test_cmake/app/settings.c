@@ -42,7 +42,7 @@ typedef struct __attribute__((aligned(4)))
   uint8_t uart_packed[3];
   uint8_t key_sound_mode;
   uint8_t standby_mode;
-  uint8_t reserved;
+  uint8_t lang_mode;
   uint32_t crc32;
 } settings_record_t;
 
@@ -124,6 +124,7 @@ static void pack_record(const app_settings_t *in, uint16_t seq, settings_record_
   memcpy(rec->uart_packed, in->uart_packed, sizeof(rec->uart_packed));
   rec->key_sound_mode = in->key_sound_mode;
   rec->standby_mode = in->standby_mode;
+  rec->lang_mode = in->lang_mode;
   rec->crc32 = calc_crc32(rec, sizeof(settings_record_t) - sizeof(uint32_t));
 }
 
@@ -142,6 +143,7 @@ static void unpack_record(const settings_record_t *rec, app_settings_t *out)
   memcpy(out->uart_packed, rec->uart_packed, sizeof(out->uart_packed));
   out->key_sound_mode = rec->key_sound_mode;
   out->standby_mode = rec->standby_mode;
+  out->lang_mode = rec->lang_mode;
 }
 
 static void flash_abort_cleanup(void)

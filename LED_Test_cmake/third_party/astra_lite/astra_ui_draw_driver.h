@@ -54,6 +54,9 @@ uint8_t *astra_driver_color_buffer(void);
 
 void astra_drv_draw_pixel(int16_t x, int16_t y);
 void astra_drv_draw_circle(int16_t x, int16_t y, int16_t r);
+void astra_drv_draw_disc(int16_t x, int16_t y, int16_t r);
+void astra_drv_draw_pill_box(int16_t x, int16_t cy, int16_t w, int16_t r);
+void astra_drv_draw_pill_frame(int16_t x, int16_t cy, int16_t w, int16_t r);
 void astra_drv_draw_r_box(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r);
 void astra_drv_draw_box(int16_t x, int16_t y, int16_t w, int16_t h);
 void astra_drv_draw_frame(int16_t x, int16_t y, int16_t w, int16_t h);
@@ -66,14 +69,15 @@ void astra_drv_draw_v_dotted_line(int16_t x, int16_t y, int16_t h);
 void astra_drv_draw_bmp(int16_t x, int16_t y, int16_t w, int16_t h, const uint8_t *bitmap);
 void astra_drv_draw_str(int16_t x, int16_t y, const char *str);
 void astra_drv_draw_utf8(int16_t x, int16_t y, const char *str);
+int16_t astra_drv_utf8_width(const char *str);
 
 #define get_ticks()                       HAL_GetTick()
 #define delay(ms)                         HAL_Delay(ms)
 #define oled_set_font(font)               u8g2_SetFont(&astra_u8g2, (const uint8_t *)(font))
-#define oled_draw_str(x, y, str)          astra_drv_draw_str((int16_t)(x), (int16_t)(y), (str))
+#define oled_draw_str(x, y, str)          astra_drv_draw_utf8((int16_t)(x), (int16_t)(y), (str))
 #define oled_draw_UTF8(x, y, str)         astra_drv_draw_utf8((int16_t)(x), (int16_t)(y), (str))
-#define oled_get_str_width(str)           ((int16_t)u8g2_GetStrWidth(&astra_u8g2, (str)))
-#define oled_get_UTF8_width(str)          ((int16_t)u8g2_GetUTF8Width(&astra_u8g2, (str)))
+#define oled_get_str_width(str)           astra_drv_utf8_width((str))
+#define oled_get_UTF8_width(str)          astra_drv_utf8_width((str))
 #define oled_get_str_height()             ((int16_t)u8g2_GetAscent(&astra_u8g2))
 #define oled_draw_pixel(x, y)             astra_drv_draw_pixel((int16_t)(x), (int16_t)(y))
 #define oled_draw_circle(x, y, r)         astra_drv_draw_circle((int16_t)(x), (int16_t)(y), (int16_t)(r))

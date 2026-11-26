@@ -17,6 +17,7 @@ enum
   CMD_WRITE_ENABLE  = 0x06U,
   CMD_READ_SR1      = 0x05U,
   CMD_READ_DATA     = 0x03U,
+  CMD_FAST_READ     = 0x0BU,
   CMD_PAGE_PROGRAM  = 0x02U,
   CMD_SECTOR_ERASE  = 0x20U,
   CMD_READ_UID      = 0x4BU,
@@ -63,7 +64,18 @@ static bool spi_tx(const uint8_t *tx, size_t len)
 
 static bool spi_rx(uint8_t *rx, size_t len)
 {
-  return HAL_SPI_Receive(mx_spi2_gethandle(), rx, (uint32_t)len, SPI_TIMEOUT_MS) == HAL_OK;
+  /* Use TX-paced full-duplex transfers so SCK never outruns the CPU FIFO (zero OVR at any speed). */
+  static const uint8_t dummy[32] = { 0U };
+  size_t off = 0U;
+  while (off < len)
+  {
+    const size_t chunk = (len - off > sizeof(dummy)) ? sizeof(dummy) : (len - off);
+    if (HAL_SPI_TransmitReceive(mx_spi2_gethandle(), dummy, rx + off,
+                                (uint32_t)chunk, SPI_TIMEOUT_MS) != HAL_OK)
+      return false;
+    off += chunk;
+  }
+  return true;
 }
 
 static bool spi_txrx(const uint8_t *tx, uint8_t *rx, size_t len)
@@ -106,22 +118,76 @@ static const char *identify_model(const uint8_t jedec[3])
   return "SPI NOR";
 }
 
-bool ext_flash_read(uint32_t addr, uint8_t *buf, size_t len)
+static bool read_raw(uint32_t addr, uint8_t *buf, size_t len)
 {
-  if (!info.detected || buf == NULL || len == 0U || phase != PHASE_IDLE) return false;
-  if (addr >= info.capacity_bytes || len > info.capacity_bytes - addr) return false;
-
-  const uint8_t hdr[4] = {
-    CMD_READ_DATA,
+  const uint8_t hdr[5] = {
+    CMD_FAST_READ,
     (uint8_t)(addr >> 16U),
     (uint8_t)(addr >> 8U),
     (uint8_t)addr,
+    0x00U, /* Fast Read dummy byte (supports up to 104+ MHz on PY25Q128HA) */
   };
   cs_low();
   bool ok = spi_tx(hdr, sizeof(hdr));
   if (ok) ok = spi_rx(buf, len);
   cs_high();
   return ok;
+}
+
+bool ext_flash_read(uint32_t addr, uint8_t *buf, size_t len)
+{
+  if (!info.detected || buf == NULL || len == 0U || phase != PHASE_IDLE) return false;
+  if (addr >= info.capacity_bytes || len > info.capacity_bytes - addr) return false;
+  return read_raw(addr, buf, len);
+}
+
+static bool wait_wip_clear(uint32_t timeout_ms)
+{
+  const uint32_t start = HAL_GetTick();
+  uint8_t sr1 = SR1_WIP_MASK;
+  while (HAL_GetTick() - start <= timeout_ms)
+  {
+    if (!read_sr1(&sr1)) return false;
+    if ((sr1 & SR1_WIP_MASK) == 0U) return true;
+  }
+  return false;
+}
+
+bool ext_flash_erase_sector_sync(uint32_t addr)
+{
+  if (!info.detected || phase != PHASE_IDLE) return false;
+  if ((addr & (SECTOR_SIZE - 1U)) != 0U || addr >= info.capacity_bytes) return false;
+  if (!wait_wip_clear(ERASE_TIMEOUT_MS) || !write_enable()) return false;
+
+  const uint8_t cmd[4] = {
+    CMD_SECTOR_ERASE,
+    (uint8_t)(addr >> 16U),
+    (uint8_t)(addr >> 8U),
+    (uint8_t)addr,
+  };
+  cs_low();
+  const bool ok = spi_tx(cmd, sizeof(cmd));
+  cs_high();
+  return ok && wait_wip_clear(ERASE_TIMEOUT_MS);
+}
+
+bool ext_flash_write_page_sync(uint32_t addr, const uint8_t *data, size_t len)
+{
+  if (!info.detected || phase != PHASE_IDLE || data == NULL || len == 0U || len > PAGE_SIZE) return false;
+  if (addr >= info.capacity_bytes || len > info.capacity_bytes - addr) return false;
+  if ((addr & (PAGE_SIZE - 1U)) + len > PAGE_SIZE) return false;
+  if (!wait_wip_clear(PROG_TIMEOUT_MS) || !write_enable()) return false;
+
+  const uint8_t hdr[4] = {
+    CMD_PAGE_PROGRAM,
+    (uint8_t)(addr >> 16U),
+    (uint8_t)(addr >> 8U),
+    (uint8_t)addr,
+  };
+  cs_low();
+  const bool ok = spi_tx(hdr, sizeof(hdr)) && spi_tx(data, len);
+  cs_high();
+  return ok && wait_wip_clear(PROG_TIMEOUT_MS);
 }
 
 bool ext_flash_init(void)
@@ -174,6 +240,12 @@ bool ext_flash_init(void)
   }
   cs_high();
 
+  /* Enable hardware RX auto-suspend (MASRX) so polling RX never hits OVR,
+   * then bump SPI2 from 9 MHz (PCLK1/16) to 18 MHz (PCLK1/8): 27.7 ns half-cycle
+   * gives wide MISO setup margin while reading a 32-byte glyph in ~16 us. */
+  (void)HAL_SPI_MASTER_EnableReceiverAutoSuspend(mx_spi2_gethandle());
+  (void)HAL_SPI_SetBaudRatePrescaler(mx_spi2_gethandle(), HAL_SPI_BAUD_RATE_PRESCALER_8);
+
   return true;
 }
 
@@ -190,7 +262,7 @@ bool ext_flash_busy(void)
 static void finish_selftest(bool ok, const char *detail, uint32_t now)
 {
   phase = PHASE_IDLE;
-  info.test_elapsed_ms = now - test_started_at;
+  info.test_elapsed_ms = ((int32_t)(now - test_started_at) >= 0) ? (now - test_started_at) : 0U;
   info.test_state = ok ? EXT_FLASH_TEST_PASS : EXT_FLASH_TEST_FAIL;
   info.test_detail = detail;
 }
@@ -242,7 +314,7 @@ void ext_flash_poll(uint32_t now)
   if ((sr1 & SR1_WIP_MASK) != 0U)
   {
     const uint32_t limit = (phase == PHASE_ERASE_WAIT) ? ERASE_TIMEOUT_MS : PROG_TIMEOUT_MS;
-    if (now - step_started_at > limit)
+    if ((int32_t)(now - step_started_at) > (int32_t)limit)
     {
       finish_selftest(false, (phase == PHASE_ERASE_WAIT) ? "Erase timeout" : "Prog timeout", now);
     }
@@ -253,15 +325,7 @@ void ext_flash_poll(uint32_t now)
   {
     /* Verify erased page reads all 0xFF before programming. */
     uint8_t verify[PAGE_SIZE];
-    const uint8_t hdr[4] = {
-      CMD_READ_DATA,
-      (uint8_t)(test_addr >> 16U),
-      (uint8_t)(test_addr >> 8U),
-      (uint8_t)test_addr,
-    };
-    cs_low();
-    bool ok = spi_tx(hdr, sizeof(hdr)) && spi_rx(verify, sizeof(verify));
-    cs_high();
+    bool ok = read_raw(test_addr, verify, sizeof(verify));
     if (!ok)
     {
       finish_selftest(false, "Erase read err", now);
@@ -306,15 +370,7 @@ void ext_flash_poll(uint32_t now)
   if (phase == PHASE_PROG_WAIT)
   {
     uint8_t verify[PAGE_SIZE];
-    const uint8_t hdr[4] = {
-      CMD_READ_DATA,
-      (uint8_t)(test_addr >> 16U),
-      (uint8_t)(test_addr >> 8U),
-      (uint8_t)test_addr,
-    };
-    cs_low();
-    const bool ok = spi_tx(hdr, sizeof(hdr)) && spi_rx(verify, sizeof(verify));
-    cs_high();
+    const bool ok = read_raw(test_addr, verify, sizeof(verify));
     if (!ok)
     {
       finish_selftest(false, "Verify read err", now);
