@@ -124,6 +124,7 @@ static void build_settings_snapshot(app_settings_t *out)
     out->uart_packed[i] = (uint8_t)(en | baud | fmt);
   }
   out->key_sound_mode = state.key_sound ? 2U : 1U;
+  out->standby_mode = (uint8_t)(state.auto_standby + 1U);
 }
 
 static void apply_loaded_settings(const app_settings_t *in)
@@ -163,6 +164,10 @@ static void apply_loaded_settings(const app_settings_t *in)
       (void)uart_debug_enable(p, true);
   }
   state.key_sound = (in->key_sound_mode != 1U);
+  if (in->standby_mode >= 1U && in->standby_mode <= DEVICE_STANDBY_COUNT)
+    state.auto_standby = (uint8_t)(in->standby_mode - 1U);
+  else
+    state.auto_standby = DEVICE_STANDBY_60S;
 }
 
 bool device_save_settings(void)
@@ -183,6 +188,7 @@ static void apply_factory_defaults(void)
   state.buzzer_custom_hz = BUZZER_FREQUENCY_HZ;
   state.buzzer_volume = 60U;
   state.boot_sound = DEVICE_BOOT_SOUND_DJI;
+  state.auto_standby = DEVICE_STANDBY_60S;
   state.key_sound = true;
   state.rgb_index = 0U;
   state.rgb_brightness = 10U;
@@ -378,6 +384,29 @@ bool device_set_key_sound(bool enabled)
   return true;
 }
 
+bool device_set_auto_standby(unsigned preset)
+{
+  if (preset >= DEVICE_STANDBY_COUNT) return false;
+  if (state.auto_standby != preset)
+  {
+    state.auto_standby = (uint8_t)preset;
+    mark_settings_dirty();
+  }
+  return true;
+}
+
+uint32_t device_auto_standby_ms(void)
+{
+  static const uint32_t table[DEVICE_STANDBY_COUNT] = { 0U, 30000U, 60000U, 120000U };
+  return state.auto_standby < DEVICE_STANDBY_COUNT ? table[state.auto_standby] : 60000U;
+}
+
+const char *device_auto_standby_name(unsigned preset)
+{
+  static const char *const names[DEVICE_STANDBY_COUNT] = { "Off", "30s", "60s", "120s" };
+  return preset < DEVICE_STANDBY_COUNT ? names[preset] : "60s";
+}
+
 void device_play_ui_tick(device_ui_tick_t kind)
 {
   if (!state.buzzer_ready || !state.key_sound || state.buzzer_volume == 0U) return;
@@ -395,6 +424,11 @@ void device_play_ui_tick(device_ui_tick_t kind)
   {
     hz = 2200U;
     dur = 10U;
+  }
+  else if (kind == DEVICE_TICK_LIMIT)
+  {
+    hz = 1600U;
+    dur = 14U;
   }
   buzzer_output_hz(hz);
   beep_at = HAL_GetTick();

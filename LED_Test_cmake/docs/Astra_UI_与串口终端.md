@@ -28,9 +28,9 @@
 | --- | --- |
 | **Peripherals** | 按单外设独立操作窗口组织：<br>• `ADC PA2`：实时电压、原始值、进度条与 36 点趋势折线图，按下手动采样<br>• `PWM`：`PWM Output`（开关）、`PWM Hz`（100 Hz – 50 kHz 真实 TIM12 调频）、`PWM Duty`（0–100%，步进 1% + 加速度）<br>• `Buzzer`：`Tone`（进入选择 `Do - Si` 七音阶 C7–B7 实时试听 / `Custom Hz` 200–8000 Hz 步进 1 Hz + 加速度）、`Volume`（0–100%，步进 1% + 加速度）、`Boot SFX`（开机非阻塞音效预设：`Off` / `DJI` 默认 / `Triad` / `Ding` / `Astra` / `ESC`，切换实时试听）、`Play Beep`<br>• `RGB LED`：`Color`（Red/Green/Blue/Off 上下拨轮实时切色）、`Brightness`（0–100%，步进 1% + 加速度） |
 | **UART Ports** | `USART1`（PA9/PA10）、`USART2 DBG`（PA11/PA12 只读监看）、`UART4`（PA0/PA1）、`UART5`（PB13/PB12）。可调端口进入各自操作窗口：行内启停开关、上下拨轮调波特率（9600–921600）与帧格式（8N1/8E1/8O1/8N2）、一键试发 `STM32C5 UART test` 及实时流量统计页 |
-| **TFT & Bench** | `Color Pattern`（彩条与纯色自检）、`Display Test`（旋钮切换红/绿/蓝/白/黑、15 档灰阶与像素网格）、`Full FPS`（全屏 48 MHz SPI 刷新率测试）、`Interlaced`（奇偶行隔行场刷新测试） |
+| **TFT & Bench** | `Color Pattern`（彩条与纯色自检）、`Display Test`（旋钮切换红/绿/蓝/白/黑、15 档灰阶与像素网格）、`Full FPS`（全屏 48 MHz SPI 刷新率测试）、`Interlaced`（奇偶行隔行场刷新测试）、`Auto Standby`（无操作自动切入待机仪表盘：`Off / 30s / 60s / 120s`，任意操作无缝唤醒回原页，支持掉电保存） |
 | **Widget Demo** | 集中体验 `Push Info Bar`、`Push Pop-Up`、`Demo Switch`、`Demo Slider` 以及 `Input & Curtain`（沙漏幕布转场 + 编码器计数 + 页内弹窗叠加） |
-| **System Info** | 显示 144 MHz 主频、运行时间、串口错误计数、片内 Flash 参数保存状态（`NVM CFG`）与外部 SPI Flash 状态 |
+| **System Info** | 旋钮翻页切换双视图：<br>• `1/2 SYSTEM`：运行时间、串口错误计数、片内 Flash 参数存档状态（`NVM CFG`）、SPI1 DMA 状态，旋钮二次确认恢复出厂默认参数<br>• `2/2 TASK TOP`：板载实时裸机调度器剖析（各任务峰值耗时 µs + CPU% 进度条，按下旋钮清零统计） |
 | **Standby View** | 退出至待机总览仪表盘，集中显示 CPU、ADC、PWM、RGB 与运行时间，短按旋钮重新进入 Astra UI Lite |
 
 ## 串口终端

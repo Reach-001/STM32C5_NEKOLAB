@@ -566,9 +566,16 @@ void astra_draw_selector(void)
   if (accent_h > 0)
     astra_driver_set_accent(x, accent_top, (int16_t)(w + 10), accent_h, tone);
 
-  /* Signature Astra Lite XOR highlight box */
+  /* Signature Astra Lite XOR highlight pill (1 px chamfered corners) */
   oled_set_draw_color(2);
   oled_draw_box(x, y, w, h);
+  if (w > 4 && h > 4)
+  {
+    oled_draw_pixel(x, y);
+    oled_draw_pixel((int16_t)(x + w - 1), y);
+    oled_draw_pixel(x, (int16_t)(y + h - 1));
+    oled_draw_pixel((int16_t)(x + w - 1), (int16_t)(y + h - 1));
+  }
 
   /* Signature Astra Lite 8px checkerboard dither tail */
   oled_set_draw_color(1);

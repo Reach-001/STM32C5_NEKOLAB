@@ -4,6 +4,7 @@
 #include "astra_ui_item.h"
 #include "console.h"
 #include "device.h"
+#include "scheduler.h"
 #include "stm32c5xx.h"
 #include "stm32c5xx_hal.h"
 #include "tft_test.h"
@@ -364,6 +365,7 @@ static int16_t ui_buzzer_note;
 static int16_t ui_buzzer_custom_hz;
 static int16_t ui_buzzer_volume;
 static int16_t ui_boot_sound;
+static int16_t ui_auto_standby;
 static int16_t ui_rgb_color;
 static int16_t ui_rgb_brightness;
 
@@ -374,6 +376,9 @@ static astra_list_item_t *item_tone_custom;
 
 static bool sys_reset_armed;
 static uint32_t sys_reset_armed_at;
+static uint8_t sys_page; /* 0 = System Info, 1 = Task Top */
+static uint32_t last_activity_at;
+static bool auto_standby_active;
 
 static bool ui_uart_en[UART_PORT_COUNT];
 static int16_t ui_uart_baud_idx[UART_PORT_COUNT];
@@ -446,6 +451,11 @@ static void fmt_hz(int16_t hz, char *buf, size_t size)
 static void fmt_boot_sound(int16_t idx, char *buf, size_t size)
 {
   snprintf(buf, size, "%s", device_boot_sound_name(idx >= 0 ? (unsigned)idx : 0U));
+}
+
+static void fmt_auto_standby(int16_t idx, char *buf, size_t size)
+{
+  snprintf(buf, size, "%s", device_auto_standby_name(idx >= 0 ? (unsigned)idx : 0U));
 }
 
 static void fmt_rgb_color(int16_t idx, char *buf, size_t size)
@@ -938,7 +948,25 @@ static void cb_demo_slider_confirm(void)
 static void cb_enter_standby(void)
 {
   in_astra = false;
+  auto_standby_active = false;
   astra_push_info_bar("Standby Dashboard", 1000);
+}
+
+static void cb_auto_standby_sync(void)
+{
+  ui_auto_standby = (int16_t)device_state()->auto_standby;
+}
+
+static void cb_auto_standby_confirm(void)
+{
+  if (ui_auto_standby >= 0 && ui_auto_standby < DEVICE_STANDBY_COUNT)
+  {
+    (void)device_set_auto_standby((unsigned)ui_auto_standby);
+    (void)device_save_settings();
+    char msg[28];
+    snprintf(msg, sizeof(msg), "Standby: %s", device_auto_standby_name((unsigned)ui_auto_standby));
+    astra_push_pop_up(msg, 1100);
+  }
 }
 
 /* ---------- User Items (Custom Interactive Pages with Curtain Transition) ---------- */
@@ -955,6 +983,15 @@ static void adc_record_sample(void)
 
 static void user_adc_input(ui_event_t event)
 {
+  if (event == UI_NEXT || event == UI_PREVIOUS)
+  {
+    adc_hist_head = 0U;
+    adc_hist_count = 0U;
+    adc_last_recorded_at = 0U;
+    adc_record_sample();
+    astra_push_info_bar("Trend Cleared", 800);
+    return;
+  }
   if (event == UI_ENTER)
   {
     if (device_execute(DEVICE_ADC_READ))
@@ -982,8 +1019,20 @@ static void user_adc_loop(void)
   adc_record_sample();
   const device_state_t *s = device_state();
   char buf[28];
+  char hdr_right[16] = "LIVE";
 
-  draw_page_header_ex("ADC PA2", "LIVE", ASTRA_TONE_MINT);
+  if (adc_hist_count > 0U)
+  {
+    uint16_t lo = 3300U, hi = 0U;
+    for (unsigned i = 0; i < adc_hist_count; ++i)
+    {
+      const uint16_t v = adc_history[i];
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    snprintf(hdr_right, sizeof(hdr_right), "%u-%u", (unsigned)lo, (unsigned)hi);
+  }
+  draw_page_header_ex("ADC PA2", hdr_right, ASTRA_TONE_MINT);
   if (s->adc_valid)
   {
     astra_driver_set_accent(MARGIN, 28, 118, 22, ASTRA_TONE_BLUE);
@@ -1034,7 +1083,7 @@ static void user_adc_loop(void)
   {
     draw_status_row(60, "ADC Status", "Unavailable", ASTRA_TONE_AMBER);
   }
-  draw_page_footer("Dial:Sample", "USER:Back");
+  draw_page_footer("Dial:Sam Turn:Clr", "Back");
 }
 
 static void user_clear_input(void)
@@ -1261,10 +1310,24 @@ static void user_input_demo_loop(void)
   draw_page_footer("Dial:PopUp", "USER:Back");
 }
 
-/* System Info User Page (with 2-step Dial confirm for Factory Defaults reset) */
+/* System Info & Live Task Top User Page (Turn Dial flips 1/2 <-> 2/2) */
 static void user_system_input(ui_event_t event)
 {
+  if (event == UI_NEXT || event == UI_PREVIOUS)
+  {
+    sys_page ^= 1U;
+    sys_reset_armed = false;
+    return;
+  }
   if (event != UI_ENTER) return;
+
+  if (sys_page == 1U)
+  {
+    sched_reset_stats();
+    astra_push_info_bar("Top Stats Reset", 900);
+    return;
+  }
+
   const uint32_t now = HAL_GetTick();
   if (!sys_reset_armed || now - sys_reset_armed_at > 3000U)
   {
@@ -1282,16 +1345,70 @@ static void user_system_input(ui_event_t event)
 
 static void user_system_init(void)
 {
+  sys_page = 0U;
   sys_reset_armed = false;
   active_user_input = user_system_input;
 }
 
+static void draw_task_top_page(void)
+{
+  draw_page_header_ex("TASK TOP", "2/2", ASTRA_TONE_BLUE);
+
+  const uint32_t win_ms = sched_window_ms(HAL_GetTick());
+  const unsigned total = sched_task_count();
+  /* Show the 4 most active tasks (preferring display, device, console, input). */
+  unsigned shown = 0U;
+  for (unsigned idx = total; idx > 0U && shown < 4U; --idx)
+  {
+    const sched_task_t *t = sched_task_info(idx - 1U);
+    if (t == NULL) continue;
+    if (total > 4U && strcmp(t->name, "heartbeat") == 0) continue;
+
+    const int16_t y = (int16_t)(44 + shown * 21);
+    const uint32_t cpu_x10 = (uint32_t)(t->total_us / win_ms);
+    const uint32_t pct = cpu_x10 / 10U;
+    char buf[16];
+
+    astra_set_font(ASTRA_FONT_BODY);
+    oled_set_draw_color(1);
+    snprintf(buf, sizeof(buf), "%.7s", t->name);
+    oled_draw_str(MARGIN, y, buf);
+
+    snprintf(buf, sizeof(buf), "%luu", (unsigned long)t->max_us);
+    astra_driver_set_accent(82, (int16_t)(y - 13), 66, 16, ASTRA_TONE_SLATE);
+    oled_draw_str(84, y, buf);
+
+    /* Compact CPU% bar + readout on the right */
+    const astra_tone_t bar_tone = (pct >= 50U) ? ASTRA_TONE_ROSE : (pct >= 15U ? ASTRA_TONE_AMBER : ASTRA_TONE_MINT);
+    astra_driver_set_accent(150, (int16_t)(y - 13), LCD_WIDTH - 150, 16, bar_tone);
+    int16_t fill = (int16_t)((cpu_x10 * 26U) / 1000U);
+    if (fill > 26) fill = 26;
+    if (fill == 0 && cpu_x10 > 0U) fill = 1;
+    oled_draw_frame(150, (int16_t)(y - 9), 28, 8);
+    if (fill > 0) oled_draw_box(151, (int16_t)(y - 8), fill, 6);
+
+    snprintf(buf, sizeof(buf), "%lu.%lu%%", (unsigned long)(cpu_x10 / 10U), (unsigned long)(cpu_x10 % 10U));
+    draw_right_str(LCD_WIDTH - MARGIN, y, buf);
+    ++shown;
+  }
+
+  if (shown == 0U)
+  {
+    draw_status_row(65, "Scheduler", "Idle", ASTRA_TONE_SLATE);
+  }
+  draw_page_footer("Turn:Sys", "Dial:Clr");
+}
+
 static void user_system_loop(void)
 {
+  if (sys_page == 1U)
+  {
+    draw_task_top_page();
+    return;
+  }
+
   char val[24];
-  char mhz[12];
-  snprintf(mhz, sizeof(mhz), "%luMHz", (unsigned long)(SystemCoreClock / 1000000U));
-  draw_page_header_ex("SYSTEM", mhz, ASTRA_TONE_AMBER);
+  draw_page_header_ex("SYSTEM", "1/2", ASTRA_TONE_AMBER);
 
   const uint32_t up_s = HAL_GetTick() / 1000U;
   if (up_s >= 60U)
@@ -1311,20 +1428,25 @@ static void user_system_loop(void)
     snprintf(val, sizeof(val), "Default");
   draw_status_row(86, "NVM CFG", val, saves > 0U ? ASTRA_TONE_MINT : ASTRA_TONE_SLATE);
 
-  draw_status_row(107, "SPI Flash", "Pending IC", ASTRA_TONE_AMBER);
-  draw_page_footer("Dial:Reset", "USER:Back");
+  draw_status_row(107, "SPI1 DMA", tft_dma_enabled() ? "ON 48M" : "Fallback",
+                  tft_dma_enabled() ? ASTRA_TONE_MINT : ASTRA_TONE_AMBER);
+  draw_page_footer("Turn:Top", "Dial:Rst");
 }
 
 /* ---------- Standby Dashboard (2x2 Instrument Cards when in_astra == false) ---------- */
 
 static void draw_dash_card(int16_t x, int16_t y, int16_t w, int16_t h,
-                           const char *label, const char *value, astra_tone_t tone)
+                           const char *label, const char *sub, const char *value, astra_tone_t tone)
 {
   astra_driver_set_accent(x, y, w, h, tone);
   oled_set_draw_color(1);
   oled_draw_R_frame(x, y, w, h, 3);
   astra_set_font(ASTRA_FONT_BODY);
   oled_draw_str((int16_t)(x + 5), (int16_t)(y + 15), label);
+  if (sub != NULL && sub[0] != '\0')
+  {
+    draw_right_str((int16_t)(x + w - 5), (int16_t)(y + 15), sub);
+  }
   astra_set_font(ASTRA_FONT_TITLE);
   oled_draw_str((int16_t)(x + 5), (int16_t)(y + h - 6), value);
 }
@@ -1332,35 +1454,47 @@ static void draw_dash_card(int16_t x, int16_t y, int16_t w, int16_t h,
 static void draw_standby_dashboard(void)
 {
   const device_state_t *s = device_state();
-  char val[20];
-  draw_page_header_ex("STM32C542", "Standby", ASTRA_TONE_BLUE);
+  char val[16];
+  char sub[12];
+  draw_page_header_ex("STM32C542", auto_standby_active ? "Auto" : "Standby", ASTRA_TONE_BLUE);
 
-  /* 2x2 rounded dashboard cards: y = 28..110 (39 px each + 4 px gap) */
+  /* 2x2 rounded dashboard cards: y = 28..110 (39 px each + 4 px gap), zero overflow */
   if (s->adc_valid)
+  {
+    snprintf(sub, sizeof(sub), "%u%%", (unsigned)((uint32_t)s->adc_mv * 100U / 3300U));
     snprintf(val, sizeof(val), "%umV", (unsigned)s->adc_mv);
+  }
   else
+  {
+    snprintf(sub, sizeof(sub), "N/A");
     snprintf(val, sizeof(val), "--");
-  draw_dash_card(8, 28, 110, 39, "ADC PA2", val, ASTRA_TONE_MINT);
+  }
+  draw_dash_card(8, 28, 110, 39, "ADC", sub, val, ASTRA_TONE_MINT);
 
+  if (s->pwm_freq_hz >= 1000U)
+    snprintf(sub, sizeof(sub), "%lukHz", (unsigned long)(s->pwm_freq_hz / 1000U));
+  else
+    snprintf(sub, sizeof(sub), "%luHz", (unsigned long)s->pwm_freq_hz);
   if (s->pwm_on)
     snprintf(val, sizeof(val), "ON %u%%", (unsigned)s->pwm_duty);
   else
     snprintf(val, sizeof(val), "OFF");
-  draw_dash_card(122, 28, 110, 39, "PWM PC15", val, s->pwm_on ? ASTRA_TONE_BLUE : ASTRA_TONE_SLATE);
+  draw_dash_card(122, 28, 110, 39, "PWM", sub, val, s->pwm_on ? ASTRA_TONE_BLUE : ASTRA_TONE_SLATE);
 
-  snprintf(val, sizeof(val), "%s %u%%", device_rgb_name(s->rgb_index), (unsigned)s->rgb_brightness);
-  draw_dash_card(8, 71, 110, 39, "RGB LED", val, s->rgb_ready ? rgb_index_tone(s->rgb_index) : ASTRA_TONE_SLATE);
+  snprintf(sub, sizeof(sub), "%u%%", (unsigned)s->rgb_brightness);
+  snprintf(val, sizeof(val), "%s", device_rgb_name(s->rgb_index));
+  draw_dash_card(8, 71, 110, 39, "RGB", sub, val, s->rgb_ready ? rgb_index_tone(s->rgb_index) : ASTRA_TONE_SLATE);
 
   const uint32_t up_s = HAL_GetTick() / 1000U;
   if (up_s >= 60U)
     snprintf(val, sizeof(val), "%lum%02lus", (unsigned long)(up_s / 60U), (unsigned long)(up_s % 60U));
   else
     snprintf(val, sizeof(val), "%lus", (unsigned long)up_s);
-  draw_dash_card(122, 71, 110, 39, "UPTIME", val, ASTRA_TONE_AMBER);
+  draw_dash_card(122, 71, 110, 39, "SYS", tft_dma_enabled() ? "DMA" : "CPU", val, ASTRA_TONE_AMBER);
 
   char mhz[12];
   snprintf(mhz, sizeof(mhz), "%luMHz", (unsigned long)(SystemCoreClock / 1000000U));
-  draw_page_footer("Dial:Menu", mhz);
+  draw_page_footer(auto_standby_active ? "Any:Wake" : "Dial:Menu", mhz);
 }
 
 /* ---------- Menu Tree Construction ---------- */
@@ -1570,6 +1704,13 @@ static void build_menu_tree(void)
     astra_list_item_t *flds = astra_new_user_item("Interlaced", user_fields_init, user_bench_loop, user_bench_exit, user_icon);
     astra_item_set_tone(flds, ASTRA_TONE_ROSE);
     astra_push_item_to_list(tft, flds);
+
+    astra_list_item_t *idle = astra_new_slider_item("Auto Standby", &ui_auto_standby, 1, 0, DEVICE_STANDBY_COUNT - 1,
+                                                    cb_auto_standby_sync, cb_auto_standby_confirm, power_icon);
+    astra_slider_set_formatter(idle, fmt_auto_standby);
+    astra_slider_set_wrap(idle, true);
+    astra_item_set_tone(idle, ASTRA_TONE_ROSE);
+    astra_push_item_to_list(tft, idle);
   }
 
   /* 4. Widget Demo (Astra Lite Popups, Info Bar, Switch, Slider, Curtain) */
@@ -1631,6 +1772,8 @@ void ui_init(void)
 
   fps_since = HAL_GetTick();
   last_render = fps_since;
+  last_activity_at = fps_since;
+  auto_standby_active = false;
   started = true;
 }
 
@@ -1670,9 +1813,18 @@ void ui_input(ui_event_t event)
 {
   if (!started) return;
   input_pending = true;
+  last_activity_at = HAL_GetTick();
 
   if (!in_astra)
   {
+    if (auto_standby_active)
+    {
+      /* Wake seamlessly right back to previous menu/page on any interaction. */
+      auto_standby_active = false;
+      in_astra = true;
+      device_play_ui_tick(DEVICE_TICK_OK);
+      return;
+    }
     if (event == UI_ENTER)
     {
       device_play_ui_tick(DEVICE_TICK_OK);
@@ -1718,15 +1870,16 @@ void ui_input(ui_event_t event)
     return;
   }
 
+  astra_slider_hit_limit = false;
   switch (event)
   {
     case UI_NEXT:
-      device_play_ui_tick(DEVICE_TICK_STEP);
       astra_selector_go_next_item();
+      device_play_ui_tick(astra_slider_hit_limit ? DEVICE_TICK_LIMIT : DEVICE_TICK_STEP);
       break;
     case UI_PREVIOUS:
-      device_play_ui_tick(DEVICE_TICK_STEP);
       astra_selector_go_prev_item();
+      device_play_ui_tick(astra_slider_hit_limit ? DEVICE_TICK_LIMIT : DEVICE_TICK_STEP);
       break;
     case UI_ENTER:
       device_play_ui_tick(DEVICE_TICK_OK);
@@ -1769,6 +1922,17 @@ void ui_poll(uint32_t now, bool display_available)
 
   const uint32_t elapsed = now - last_render;
   const bool in_benchmark = (benchmark_full || benchmark_interlaced) && astra_exit_animation_finished;
+
+  /* Auto-enter Standby Dashboard after idle timeout when not benchmarking or editing. */
+  const uint32_t idle_ms = device_auto_standby_ms();
+  if (in_astra && idle_ms > 0U && !in_benchmark && !astra_is_editing_slider()
+      && astra_exit_animation_finished && (now - last_activity_at >= idle_ms))
+  {
+    in_astra = false;
+    auto_standby_active = true;
+    input_pending = true;
+  }
+
   const bool animating = astra_is_animating();
   const bool need_live = !in_astra || astra_is_in_user_item();
 

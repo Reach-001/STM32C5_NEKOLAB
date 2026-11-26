@@ -36,12 +36,14 @@ static device_state_t sample = {
   .buzzer_note = 0,
   .buzzer_volume = 60,
   .boot_sound = DEVICE_BOOT_SOUND_DJI,
+  .auto_standby = DEVICE_STANDBY_60S,
   .adc_sample_at = 100
 };
 
 static unsigned beep_calls;
 static unsigned boot_sound_plays;
 static unsigned ui_tick_calls;
+static unsigned sched_reset_calls;
 static bool silent_restore_flag;
 static uint16_t saved_count;
 static unsigned rgb_next_calls;
@@ -133,6 +135,17 @@ const char *device_boot_sound_name(unsigned preset)
   return preset < DEVICE_BOOT_SOUND_COUNT ? names[preset] : "Off";
 }
 bool device_set_key_sound(bool enabled) { sample.key_sound = enabled; return true; }
+bool device_set_auto_standby(unsigned preset) { sample.auto_standby = (uint8_t)preset; return true; }
+uint32_t device_auto_standby_ms(void)
+{
+  static const uint32_t tbl[DEVICE_STANDBY_COUNT] = { 0U, 30000U, 60000U, 120000U };
+  return sample.auto_standby < DEVICE_STANDBY_COUNT ? tbl[sample.auto_standby] : 60000U;
+}
+const char *device_auto_standby_name(unsigned preset)
+{
+  static const char *const names[DEVICE_STANDBY_COUNT] = { "Off", "30s", "60s", "120s" };
+  return preset < DEVICE_STANDBY_COUNT ? names[preset] : "60s";
+}
 void device_play_ui_tick(device_ui_tick_t kind) { (void)kind; if (sample.key_sound) ++ui_tick_calls; }
 void device_set_silent_restore(bool silent) { silent_restore_flag = silent; }
 bool device_save_settings(void) { ++saved_count; return true; }
@@ -173,8 +186,21 @@ bool uart_debug_test_tx(unsigned port)
   return true;
 }
 
+bool tft_dma_enabled(void) { return true; }
 bool tft_dma_busy(void) { return false; }
 void tft_dma_wait(void) {}
+
+static const sched_task_t mock_tasks[] = {
+  { .name = "heartbeat", .period_ms = 500, .runs = 10, .max_us = 1, .total_us = 10, .enabled = true },
+  { .name = "input",     .period_ms = 5,   .runs = 200, .max_us = 2, .total_us = 400, .enabled = true },
+  { .name = "console",   .period_ms = 0,   .runs = 1000, .max_us = 300, .total_us = 1000, .enabled = true },
+  { .name = "device",    .period_ms = 0,   .runs = 1000, .max_us = 6, .total_us = 2000, .enabled = true },
+  { .name = "display",   .period_ms = 0,   .runs = 1000, .max_us = 6200, .total_us = 120000, .enabled = true },
+};
+unsigned sched_task_count(void) { return (unsigned)(sizeof(mock_tasks) / sizeof(mock_tasks[0])); }
+const sched_task_t *sched_task_info(unsigned idx) { return idx < sched_task_count() ? &mock_tasks[idx] : NULL; }
+uint32_t sched_window_ms(uint32_t now) { (void)now; return 1000U; }
+void sched_reset_stats(void) { ++sched_reset_calls; }
 
 bool tft_write_rgb565(uint16_t x, uint16_t y, uint16_t w, uint16_t h, const uint8_t *bytes)
 {
@@ -549,11 +575,16 @@ int main(void)
   ui_input(UI_BACK);
   advance(300);
 
-  /* 6. System Info & Standby Dashboard exit/re-entry */
+  /* 6. System Info (2-page SYSTEM <-> TASK TOP) & Standby Dashboard exit/re-entry */
   select_root_index(4U);
   ui_input(UI_ENTER);
   advance(900);
-  assert(astra_is_in_user_item());
+  assert(astra_is_in_user_item() && sys_page == 0U);
+  ui_input(UI_NEXT); /* Flip to 2/2 TASK TOP */
+  advance(200);
+  assert(sys_page == 1U);
+  ui_input(UI_ENTER); /* Clear Top stats */
+  assert(sched_reset_calls == 1U && astra_info_bar.is_running);
   ui_input(UI_BACK);
   advance(900);
 
@@ -590,6 +621,18 @@ int main(void)
   assert(in_astra && astra_selector.selected_item->parent == astra_get_root_list());
   assert(astra_selector.selected_index == 0U);
   assert(ui_tick_calls > 10U);
+
+  /* Verify Auto Standby enters 2x2 Standby after idle timeout and wakes seamlessly */
+  ui_input(UI_NEXT); /* Move to index 1 (UART Ports) */
+  advance(200);
+  assert(astra_selector.selected_index == 1U);
+  tick += 61000U;
+  ui_poll(tick, true);
+  assert(!in_astra && auto_standby_active);
+  advance(200);
+  assert(count_non_bg_pixels() > 400U);
+  ui_input(UI_NEXT); /* Any interaction wakes right back to index 1 */
+  assert(in_astra && !auto_standby_active && astra_selector.selected_index == 1U);
 
   /* Verify settings persistence hooks were invoked on confirms */
   assert(saved_count >= 10U);

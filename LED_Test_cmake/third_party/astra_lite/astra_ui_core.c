@@ -159,8 +159,16 @@ void astra_refresh_selector_position(void)
   else
   {
     int16_t w = 16 + oled_get_UTF8_width(astra_selector.selected_item->content) + 6;
-    if (w > OLED_WIDTH - LIST_ITEM_LEFT_MARGIN - 18)
-      w = OLED_WIDTH - LIST_ITEM_LEFT_MARGIN - 18;
+    int16_t max_w = OLED_WIDTH - LIST_ITEM_LEFT_MARGIN - 24;
+    if (astra_selector.selected_item->badge != NULL && astra_selector.selected_item->badge[0] != '\0')
+    {
+      const int16_t right_edge = (int16_t)(OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN + 2);
+      const int16_t chevron_pad = (astra_selector.selected_item->type == list_item) ? 9 : 0;
+      const int16_t badge_x = (int16_t)(right_edge - oled_get_str_width(astra_selector.selected_item->badge) - chevron_pad);
+      const int16_t safe_w = (int16_t)(badge_x - LIST_ITEM_LEFT_MARGIN - 10);
+      if (safe_w > 32 && safe_w < max_w) max_w = safe_w;
+    }
+    if (w > max_w) w = max_w;
     astra_selector.w_selector_trg = (float)w;
   }
 

@@ -320,6 +320,7 @@ bool astra_bind_item_to_selector(astra_list_item_t *_item)
 }
 
 bool astra_refresh_list_value = true;
+bool astra_slider_hit_limit = false;
 
 static uint32_t slider_last_tick;
 static int8_t slider_last_dir;
@@ -359,7 +360,22 @@ void astra_selector_go_next_item(void)
     astra_slider_item_t *_slider = astra_to_slider_item(astra_selector.selected_item);
     int32_t next = (int32_t)(*_slider->value) + compute_slider_delta(_slider, 1);
     if (next > _slider->value_max)
-      next = _slider->wrap_enabled ? _slider->value_min : _slider->value_max;
+    {
+      if (_slider->wrap_enabled)
+      {
+        next = _slider->value_min;
+      }
+      else
+      {
+        next = _slider->value_max;
+        if (*_slider->value == _slider->value_max)
+        {
+          astra_slider_hit_limit = true;
+          astra_camera.x_camera = 3.5f;
+          return;
+        }
+      }
+    }
     *_slider->value = (int16_t)next;
     if (_slider->change_function != NULL) _slider->change_function();
     return;
@@ -392,7 +408,22 @@ void astra_selector_go_prev_item(void)
     astra_slider_item_t *_slider = astra_to_slider_item(astra_selector.selected_item);
     int32_t prev = (int32_t)(*_slider->value) - compute_slider_delta(_slider, -1);
     if (prev < _slider->value_min)
-      prev = _slider->wrap_enabled ? _slider->value_max : _slider->value_min;
+    {
+      if (_slider->wrap_enabled)
+      {
+        prev = _slider->value_max;
+      }
+      else
+      {
+        prev = _slider->value_min;
+        if (*_slider->value == _slider->value_min)
+        {
+          astra_slider_hit_limit = true;
+          astra_camera.x_camera = -3.5f;
+          return;
+        }
+      }
+    }
     *_slider->value = (int16_t)prev;
     if (_slider->change_function != NULL) _slider->change_function();
     return;

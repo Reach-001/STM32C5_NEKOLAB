@@ -20,6 +20,7 @@ extern void astra_set_font(const void *_font);
 
 extern bool astra_exit_animation_finished;
 extern bool astra_refresh_list_value;
+extern bool astra_slider_hit_limit;
 
 /*** 信息栏 ***/
 #define INFO_BAR_HEIGHT 24
