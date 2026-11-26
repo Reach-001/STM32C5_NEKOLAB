@@ -24,3 +24,5 @@ build/*
 
 # —— 其它 ——
 *.log
+__pycache__/
+*.pyc
