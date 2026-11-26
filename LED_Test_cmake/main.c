@@ -19,6 +19,7 @@ enum {
   HEARTBEAT_MS = 500,
   INPUT_POLL_MS = 5,
   DEBOUNCE_MS = 20,
+  LONG_PRESS_MS = 550,
   PATTERN_HOLD_MS = 1250,
   ENCODER_STEP_MS = 20,
   ENCODER_BACKLOG_MAX = 10,
@@ -34,7 +35,8 @@ typedef enum
 typedef struct
 {
   uint32_t changed_at;
-  bool raw, down;
+  uint32_t pressed_at;
+  bool raw, down, long_fired;
 } button_t;
 
 static uint8_t encoder_last_phase;
@@ -68,9 +70,28 @@ static void poll_button(button_t *button, bool raw, uint32_t now, bool back_key)
     button->down = raw;
     if (raw)
     {
+      button->pressed_at = now;
+      button->long_fired = false;
       encoder_discard();
-      (void)ui_post_event(back_key ? UI_BACK : UI_ENTER);
+      if (!back_key)
+      {
+        /* Dial press triggers Enter immediately for snappy response. */
+        (void)ui_post_event(UI_ENTER);
+      }
     }
+    else if (back_key && !button->long_fired)
+    {
+      /* USER short press triggers Back cleanly on release. */
+      encoder_discard();
+      (void)ui_post_event(UI_BACK);
+    }
+  }
+  else if (back_key && button->down && !button->long_fired && now - button->pressed_at >= LONG_PRESS_MS)
+  {
+    /* USER long press jumps directly to Home (or Standby from root). */
+    button->long_fired = true;
+    encoder_discard();
+    (void)ui_post_event(UI_HOME);
   }
 }
 

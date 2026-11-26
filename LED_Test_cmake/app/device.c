@@ -64,11 +64,13 @@ static device_state_t state;
 static device_event_t events[EVENT_COUNT];
 static unsigned event_head, event_count;
 static uint32_t beep_at, adc_at;
+static uint16_t beep_duration_ms = BUZZER_DURATION_MS;
 static bool beeping;
 static const melody_step_t *melody_steps;
 static unsigned melody_count, melody_index;
 static uint32_t melody_step_at;
 static bool settings_dirty;
+static bool silent_restore;
 static uint32_t settings_dirty_at;
 static bool rgb_pending;
 static uint32_t rgb_pending_grb;
@@ -78,6 +80,7 @@ static bool adc_converting;
 static uint32_t adc_conv_started_at;
 
 static void apply_pwm(void);
+static void rgb_show(void);
 
 static const uint8_t cfg_uart_ports[3] = {0U, 2U, 3U}; /* USART1, UART4, UART5 */
 
@@ -90,8 +93,14 @@ static uint8_t find_baud_idx(uint32_t rate)
 
 static void mark_settings_dirty(void)
 {
+  if (silent_restore) return;
   settings_dirty = true;
   settings_dirty_at = HAL_GetTick();
+}
+
+void device_set_silent_restore(bool silent)
+{
+  silent_restore = silent;
 }
 
 static void build_settings_snapshot(app_settings_t *out)
@@ -114,6 +123,7 @@ static void build_settings_snapshot(app_settings_t *out)
     const uint8_t fmt = (uint8_t)(u.format & 0x03U);
     out->uart_packed[i] = (uint8_t)(en | baud | fmt);
   }
+  out->key_sound_mode = state.key_sound ? 2U : 1U;
 }
 
 static void apply_loaded_settings(const app_settings_t *in)
@@ -152,6 +162,7 @@ static void apply_loaded_settings(const app_settings_t *in)
     if (en)
       (void)uart_debug_enable(p, true);
   }
+  state.key_sound = (in->key_sound_mode != 1U);
 }
 
 bool device_save_settings(void)
@@ -162,9 +173,27 @@ bool device_save_settings(void)
   return settings_save(&snap);
 }
 
+static void apply_factory_defaults(void)
+{
+  state.pwm_on = false;
+  state.pwm_freq_hz = TEST_PWM_FREQUENCY_HZ;
+  state.pwm_duty = 50U;
+  state.buzzer_tone = DEVICE_BUZZER_TONE_MID;
+  state.buzzer_note = 0U;
+  state.buzzer_custom_hz = BUZZER_FREQUENCY_HZ;
+  state.buzzer_volume = 60U;
+  state.boot_sound = DEVICE_BOOT_SOUND_DJI;
+  state.key_sound = true;
+  state.rgb_index = 0U;
+  state.rgb_brightness = 10U;
+}
+
 bool device_reset_settings(void)
 {
   settings_dirty = false;
+  apply_factory_defaults();
+  if (state.pwm_ready) apply_pwm();
+  rgb_show();
   return settings_erase();
 }
 
@@ -334,6 +363,42 @@ static void play_beep(void)
 
   buzzer_output_hz(device_buzzer_frequency_hz());
   beep_at = HAL_GetTick();
+  beep_duration_ms = BUZZER_DURATION_MS;
+  beeping = true;
+}
+
+bool device_set_key_sound(bool enabled)
+{
+  if (!state.buzzer_ready) return false;
+  if (state.key_sound != enabled)
+  {
+    state.key_sound = enabled;
+    mark_settings_dirty();
+  }
+  return true;
+}
+
+void device_play_ui_tick(device_ui_tick_t kind)
+{
+  if (!state.buzzer_ready || !state.key_sound || state.buzzer_volume == 0U) return;
+  /* Never cut off an active boot melody or explicit Play Beep. */
+  if (melody_steps != NULL || (beeping && beep_duration_ms >= BUZZER_DURATION_MS)) return;
+
+  uint32_t hz = 3600U;
+  uint16_t dur = 6U;
+  if (kind == DEVICE_TICK_OK)
+  {
+    hz = 4400U;
+    dur = 10U;
+  }
+  else if (kind == DEVICE_TICK_BACK)
+  {
+    hz = 2200U;
+    dur = 10U;
+  }
+  buzzer_output_hz(hz);
+  beep_at = HAL_GetTick();
+  beep_duration_ms = dur;
   beeping = true;
 }
 
@@ -441,14 +506,7 @@ void device_init(void)
   HAL_RCC_TIM12_EnableClock();
   state.buzzer_ready = pwm_init(TIM2, BUZZER_FREQUENCY_HZ, BUZZER_PORT, BUZZER_PIN, HAL_GPIO_AF1_TIM2_CH2);
   state.pwm_ready = pwm_init(TIM12, TEST_PWM_FREQUENCY_HZ, PWM_PORT, PWM_PIN, HAL_GPIO_AF2_TIM12_CH2);
-  state.pwm_freq_hz = TEST_PWM_FREQUENCY_HZ;
-  state.pwm_duty = 50U;
-  state.buzzer_tone = DEVICE_BUZZER_TONE_MID;
-  state.buzzer_note = 0U;
-  state.buzzer_custom_hz = BUZZER_FREQUENCY_HZ;
-  state.buzzer_volume = 60U;
-  state.boot_sound = DEVICE_BOOT_SOUND_DJI;
-  state.rgb_brightness = 10U;
+  apply_factory_defaults();
   state.adc_ready = adc_init();
   state.rgb_ready = rgb_init();
 
@@ -486,7 +544,7 @@ void device_poll(uint32_t now)
       }
     }
   }
-  else if (beeping && now - beep_at >= BUZZER_DURATION_MS)
+  else if (beeping && now - beep_at >= beep_duration_ms)
   {
     stop_beep();
   }

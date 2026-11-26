@@ -30,7 +30,7 @@ typedef enum {
 } device_action_t;
 
 typedef struct {
-  bool adc_ready, adc_valid, pwm_ready, pwm_on, buzzer_ready, rgb_ready;
+  bool adc_ready, adc_valid, pwm_ready, pwm_on, buzzer_ready, rgb_ready, key_sound;
   uint16_t adc_raw, adc_mv;
   uint32_t pwm_freq_hz;
   uint16_t buzzer_custom_hz;
@@ -87,6 +87,15 @@ bool device_set_buzzer_volume(uint8_t volume);
 bool device_set_boot_sound(unsigned preset);
 bool device_play_boot_sound(void);
 const char *device_boot_sound_name(unsigned preset);
+typedef enum {
+  DEVICE_TICK_STEP = 0,
+  DEVICE_TICK_OK,
+  DEVICE_TICK_BACK,
+} device_ui_tick_t;
+
+bool device_set_key_sound(bool enabled);
+void device_play_ui_tick(device_ui_tick_t kind);
+void device_set_silent_restore(bool silent);
 bool device_save_settings(void);
 bool device_reset_settings(void);
 uint16_t device_settings_saved_count(void);

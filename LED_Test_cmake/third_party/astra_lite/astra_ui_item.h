@@ -101,8 +101,10 @@ typedef struct astra_list_item_t
   astra_list_item_type_t type;
   astra_list_item_icon_t icon;
   const char *content;
-  const char *badge; /* Optional right-aligned status label for non-switch/slider items. */
-  astra_tone_t tone; /* Accent tone for selector when this item is selected. */
+  const char *badge;       /* Optional right-aligned status label for non-switch/slider items. */
+  astra_tone_t tone;       /* Accent tone for selector when this item is selected. */
+  astra_tone_t badge_tone; /* Accent tone for right-aligned badge (default ASTRA_TONE_SLATE). */
+  bool active_mark;        /* Optional active indicator dot (e.g. active tone mode). */
 
   uint8_t layer;
   float y_list_item, y_list_item_trg;
@@ -135,12 +137,14 @@ typedef struct astra_slider_item_t
   int16_t value_backup;
   bool is_confirmed;
   bool accel_enabled;
+  bool wrap_enabled;
   uint8_t value_step;
   int16_t value_max;
   int16_t value_min;
   void (*init_function)(void);
   void (*exit_function)(void);
-  void (*change_function)(void); /* Optional live callback on increment/decrement/cancel. */
+  void (*change_function)(void); /* Optional live callback on increment/decrement. */
+  void (*cancel_function)(void); /* Optional silent rollback callback on cancel (falls back to change_function). */
   void (*format_function)(int16_t value, char *buf, size_t size); /* Optional custom display formatter. */
 } astra_slider_item_t;
 
@@ -174,9 +178,13 @@ extern astra_list_item_t *astra_new_user_item(const char *_content, void (*_init
 
 extern void astra_item_set_tone(astra_list_item_t *_item, astra_tone_t tone);
 extern void astra_item_set_badge(astra_list_item_t *_item, const char *badge);
+extern void astra_item_set_badge_tone(astra_list_item_t *_item, astra_tone_t tone);
+extern void astra_item_set_active(astra_list_item_t *_item, bool active);
 extern void astra_slider_set_change_callback(astra_list_item_t *_item, void (*_change_function)(void));
+extern void astra_slider_set_cancel_callback(astra_list_item_t *_item, void (*_cancel_function)(void));
 extern void astra_slider_set_formatter(astra_list_item_t *_item, void (*_format_function)(int16_t value, char *buf, size_t size));
 extern void astra_slider_set_accel(astra_list_item_t *_item, bool enabled);
+extern void astra_slider_set_wrap(astra_list_item_t *_item, bool enabled);
 
 extern bool astra_push_item_to_list(astra_list_item_t *_parent, astra_list_item_t *_child);
 /*** 列表项 ***/
@@ -196,6 +204,7 @@ extern void astra_selector_go_next_item(void);
 extern void astra_selector_go_prev_item(void);
 extern void astra_selector_jump_to_selected_item(void);
 extern void astra_selector_exit_current_item(void);
+extern void astra_selector_go_root(void);
 /*** 选择器 ***/
 
 /*** 相机 ***/

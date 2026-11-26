@@ -357,7 +357,7 @@ static void command(EmbeddedCli *cli, char *args, void *context)
     case CMD_UI:
       if (arg != NULL)
       {
-        static const char *const directions[] = { "prev", "next", "enter", "back" };
+        static const char *const directions[] = { "prev", "next", "enter", "back", "home" };
         for (unsigned i = 0; i < sizeof(directions) / sizeof(directions[0]); ++i)
         {
           if (strcmp(arg, directions[i]) == 0)
@@ -413,7 +413,7 @@ static const CliCommandBinding bindings[] = {
   COMMAND("rgb", "rgb | rgb brightness 0..100", CMD_RGB),
   COMMAND("tft", "tft pattern - show TFT color pattern", CMD_TFT),
   COMMAND("flash", "Show external Flash availability", CMD_FLASH),
-  COMMAND("ui", "ui prev|next|enter|back - navigate the screen", CMD_UI),
+  COMMAND("ui", "ui prev|next|enter|back|home - navigate the screen", CMD_UI),
   COMMAND("uart", "uart [1|2|4|5] [on|off|test|baud <rate>|frame <8N1|8E1|8O1|8N2>]", CMD_UART),
   COMMAND("top", "top [reset] - show task execution times and CPU%", CMD_TOP),
   COMMAND("a", "Alias for adc read", CMD_ADC),

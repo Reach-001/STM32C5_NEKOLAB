@@ -168,6 +168,7 @@ astra_list_item_t *astra_new_list_item(const char *_content, astra_list_item_ico
   _item->content = _content;
   _item->icon = (icon == default_icon) ? list_icon : icon;
   _item->tone = ASTRA_TONE_BLUE;
+  _item->badge_tone = ASTRA_TONE_SLATE;
   return _item;
 }
 
@@ -180,6 +181,7 @@ astra_list_item_t *astra_new_switch_item(const char *_content, bool *_value, voi
   _item->base_item.content = _content;
   _item->base_item.icon = (icon == default_icon) ? switch_icon : icon;
   _item->base_item.tone = ASTRA_TONE_MINT;
+  _item->base_item.badge_tone = ASTRA_TONE_SLATE;
   _item->value = _value;
   _item->init_function = _init_function;
   _item->exit_function = _exit_function;
@@ -195,6 +197,7 @@ astra_list_item_t *astra_new_button_item(const char *_content, void (*_exit_func
   _item->base_item.content = _content;
   _item->base_item.icon = (icon == default_icon) ? plus_icon : icon;
   _item->base_item.tone = ASTRA_TONE_AMBER;
+  _item->base_item.badge_tone = ASTRA_TONE_SLATE;
   _item->exit_function = _exit_function;
   return (astra_list_item_t *)_item;
 }
@@ -208,6 +211,7 @@ astra_list_item_t *astra_new_slider_item(const char *_content, int16_t *_value, 
   _item->base_item.content = _content;
   _item->base_item.icon = (icon == default_icon) ? slider_icon : icon;
   _item->base_item.tone = ASTRA_TONE_MINT;
+  _item->base_item.badge_tone = ASTRA_TONE_SLATE;
   _item->value = _value;
   _item->value_step = _step;
   _item->value_min = _min;
@@ -226,6 +230,7 @@ astra_list_item_t *astra_new_user_item(const char *_content, void (*_init_functi
   _item->base_item.content = _content;
   _item->base_item.icon = (icon == default_icon) ? user_icon : icon;
   _item->base_item.tone = ASTRA_TONE_ROSE;
+  _item->base_item.badge_tone = ASTRA_TONE_SLATE;
   _item->init_function = _init_function;
   _item->loop_function = _loop_function;
   _item->exit_function = _exit_function;
@@ -242,10 +247,26 @@ void astra_item_set_badge(astra_list_item_t *_item, const char *badge)
   if (_item != NULL) _item->badge = badge;
 }
 
+void astra_item_set_badge_tone(astra_list_item_t *_item, astra_tone_t tone)
+{
+  if (_item != NULL) _item->badge_tone = tone;
+}
+
+void astra_item_set_active(astra_list_item_t *_item, bool active)
+{
+  if (_item != NULL) _item->active_mark = active;
+}
+
 void astra_slider_set_change_callback(astra_list_item_t *_item, void (*_change_function)(void))
 {
   if (_item != NULL && _item->type == slider_item)
     astra_to_slider_item(_item)->change_function = _change_function;
+}
+
+void astra_slider_set_cancel_callback(astra_list_item_t *_item, void (*_cancel_function)(void))
+{
+  if (_item != NULL && _item->type == slider_item)
+    astra_to_slider_item(_item)->cancel_function = _cancel_function;
 }
 
 void astra_slider_set_formatter(astra_list_item_t *_item, void (*_format_function)(int16_t value, char *buf, size_t size))
@@ -258,6 +279,12 @@ void astra_slider_set_accel(astra_list_item_t *_item, bool enabled)
 {
   if (_item != NULL && _item->type == slider_item)
     astra_to_slider_item(_item)->accel_enabled = enabled;
+}
+
+void astra_slider_set_wrap(astra_list_item_t *_item, bool enabled)
+{
+  if (_item != NULL && _item->type == slider_item)
+    astra_to_slider_item(_item)->wrap_enabled = enabled;
 }
 
 astra_selector_t astra_selector = {0};
@@ -331,7 +358,8 @@ void astra_selector_go_next_item(void)
   {
     astra_slider_item_t *_slider = astra_to_slider_item(astra_selector.selected_item);
     int32_t next = (int32_t)(*_slider->value) + compute_slider_delta(_slider, 1);
-    if (next > _slider->value_max) next = _slider->value_max;
+    if (next > _slider->value_max)
+      next = _slider->wrap_enabled ? _slider->value_min : _slider->value_max;
     *_slider->value = (int16_t)next;
     if (_slider->change_function != NULL) _slider->change_function();
     return;
@@ -363,7 +391,8 @@ void astra_selector_go_prev_item(void)
   {
     astra_slider_item_t *_slider = astra_to_slider_item(astra_selector.selected_item);
     int32_t prev = (int32_t)(*_slider->value) - compute_slider_delta(_slider, -1);
-    if (prev < _slider->value_min) prev = _slider->value_min;
+    if (prev < _slider->value_min)
+      prev = _slider->wrap_enabled ? _slider->value_max : _slider->value_min;
     *_slider->value = (int16_t)prev;
     if (_slider->change_function != NULL) _slider->change_function();
     return;
@@ -456,7 +485,10 @@ void astra_selector_exit_current_item(void)
     astra_slider_item_t *_slider = astra_to_slider_item(astra_selector.selected_item);
     _slider->is_confirmed = false;
     *_slider->value = _slider->value_backup;
-    if (_slider->change_function != NULL) _slider->change_function();
+    if (_slider->cancel_function != NULL)
+      _slider->cancel_function();
+    else if (_slider->change_function != NULL)
+      _slider->change_function();
     astra_push_info_bar("Canceled", 900);
     return;
   }
@@ -497,7 +529,61 @@ void astra_selector_exit_current_item(void)
   }
   astra_selector.selected_index = _temp_index;
   astra_selector.selected_item = astra_selector.selected_item->parent;
+
+  /* Pre-compute target camera offset so returning to lower rows does not bounce via y=0. */
+  astra_set_font(u8g2_font_my_chinese);
+  const int16_t baseline_offset = (SELECTOR_HEIGHT + oled_get_str_height()) / 2;
+  const float sel_y = astra_selector.selected_item->y_list_item_trg - (float)baseline_offset;
+  float cam_y = 0.0f;
+  if (sel_y + SELECTOR_HEIGHT > (float)(SCREEN_HEIGHT - 4))
+    cam_y = (float)(SCREEN_HEIGHT - 4) - sel_y - (float)SELECTOR_HEIGHT;
+  if (cam_y > 0.0f) cam_y = 0.0f;
+  astra_camera.y_camera_trg = cam_y;
+  astra_camera.y_camera = cam_y;
+}
+
+void astra_selector_go_root(void)
+{
+  if (!in_astra || astra_selector.selected_item == NULL || !astra_exit_animation_finished) return;
+
+  if (astra_selector.selected_item->type == slider_item && astra_to_slider_item(astra_selector.selected_item)->is_confirmed)
+  {
+    astra_slider_item_t *_slider = astra_to_slider_item(astra_selector.selected_item);
+    _slider->is_confirmed = false;
+    *_slider->value = _slider->value_backup;
+    if (_slider->cancel_function != NULL) _slider->cancel_function();
+  }
+
+  if (astra_selector.selected_item->type == user_item && astra_to_user_item(astra_selector.selected_item)->in_user_item)
+  {
+    astra_user_item_t *_user = astra_to_user_item(astra_selector.selected_item);
+    if (_user->exit_function != NULL) _user->exit_function();
+    _user->in_user_item = false;
+    _user->entering_user_item = false;
+    _user->exiting_user_item = false;
+    _user->user_item_inited = false;
+    _user->user_item_looping = false;
+  }
+
+  astra_list_item_t *root = astra_get_root_list();
+  if (root == NULL || root->child_num == 0) return;
+
+  if (astra_selector.selected_item->parent == root)
+  {
+    /* Already at root: jump cleanly into Standby Dashboard on long-press USER. */
+    if (ALLOW_EXIT_ASTRA_UI_BY_USER) in_astra = false;
+    return;
+  }
+
+  astra_refresh_list_value = true;
+  for (uint8_t i = 0; i < root->child_num; i++)
+    root->child_list_item[i]->y_list_item = (float)LIST_INFO_BAR_HEIGHT;
+
+  astra_selector.selected_index = 0;
+  astra_selector.selected_item = root->child_list_item[0];
   astra_camera.y_camera_trg = 0.0f;
+  astra_camera.y_camera = 0.0f;
+  astra_push_info_bar("Home", 800);
 }
 
 bool astra_push_item_to_list(astra_list_item_t *_parent, astra_list_item_t *_child)

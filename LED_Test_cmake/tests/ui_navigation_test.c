@@ -24,6 +24,7 @@ static device_state_t sample = {
   .pwm_on = false,
   .buzzer_ready = true,
   .rgb_ready = true,
+  .key_sound = true,
   .adc_raw = 409,
   .adc_mv = 329,
   .pwm_freq_hz = 1000,
@@ -40,6 +41,8 @@ static device_state_t sample = {
 
 static unsigned beep_calls;
 static unsigned boot_sound_plays;
+static unsigned ui_tick_calls;
+static bool silent_restore_flag;
 static uint16_t saved_count;
 static unsigned rgb_next_calls;
 static unsigned adc_read_calls;
@@ -129,6 +132,9 @@ const char *device_boot_sound_name(unsigned preset)
   static const char *const names[DEVICE_BOOT_SOUND_COUNT] = {"Off", "DJI", "Triad", "Ding", "Astra", "ESC"};
   return preset < DEVICE_BOOT_SOUND_COUNT ? names[preset] : "Off";
 }
+bool device_set_key_sound(bool enabled) { sample.key_sound = enabled; return true; }
+void device_play_ui_tick(device_ui_tick_t kind) { (void)kind; if (sample.key_sound) ++ui_tick_calls; }
+void device_set_silent_restore(bool silent) { silent_restore_flag = silent; }
 bool device_save_settings(void) { ++saved_count; return true; }
 bool device_reset_settings(void) { saved_count = 0U; return true; }
 uint16_t device_settings_saved_count(void) { return saved_count; }
@@ -377,10 +383,23 @@ int main(void)
   ui_input(UI_NEXT);  /* Triad -> Ding */
   ui_input(UI_ENTER); /* confirm Ding */
   assert(sample.boot_sound == DEVICE_BOOT_SOUND_DING && boot_sound_plays == 2U);
+  /* Verify silent cancel on Boot SFX: canceling restores Ding WITHOUT replaying boot sound! */
+  ui_input(UI_ENTER);
+  ui_input(UI_NEXT);  /* Ding -> Astra (previews live) */
+  assert(boot_sound_plays == 3U && sample.boot_sound == DEVICE_BOOT_SOUND_ASTRA);
+  ui_input(UI_BACK);  /* cancel -> restores Ding silently */
+  assert(sample.boot_sound == DEVICE_BOOT_SOUND_DING && boot_sound_plays == 3U);
+
   ui_input(UI_NEXT);  /* Play Beep */
   const unsigned beeps_before = beep_calls;
   ui_input(UI_ENTER);
   assert(beep_calls == beeps_before + 1U && astra_pop_up.is_running);
+  ui_input(UI_NEXT);  /* Key Sound */
+  assert(strcmp(astra_selector.selected_item->content, "Key Sound") == 0);
+  ui_input(UI_ENTER); /* toggle OFF */
+  assert(!sample.key_sound);
+  ui_input(UI_ENTER); /* toggle back ON */
+  assert(sample.key_sound);
   ui_input(UI_BACK);  /* Exit Buzzer window */
   advance(300);
 
@@ -390,9 +409,12 @@ int main(void)
   ui_input(UI_ENTER);
   advance(300);
   ui_input(UI_ENTER); /* edit Color */
-  ui_input(UI_NEXT);  /* Red -> Green */
+  ui_input(UI_PREVIOUS); /* Red(0) wraps to Off(3) via wrap_enabled! */
+  assert(sample.rgb_index == 3U);
+  ui_input(UI_NEXT);  /* Off(3) wraps back to Red(0) */
+  ui_input(UI_NEXT);  /* Red(0) -> Green(1) */
   ui_input(UI_ENTER); /* confirm */
-  assert(rgb_next_calls == 1U && sample.rgb_index == 1U);
+  assert(sample.rgb_index == 1U);
   ui_input(UI_NEXT);  /* Brightness */
   ui_input(UI_ENTER);
   tick += 200U; ui_input(UI_NEXT); /* slow click: 10 -> 11 */
@@ -554,6 +576,20 @@ int main(void)
   assert(ui_is_busy());
   advance(80);
   assert(astra_selector.selected_index == 0U);
+
+  /* Verify UI_HOME jumps directly from deep submenu back to Root */
+  select_root_index(0U);
+  ui_input(UI_ENTER); /* Peripherals */
+  advance(200);
+  ui_input(UI_NEXT);  /* PWM */
+  ui_input(UI_ENTER); /* Enter PWM */
+  advance(200);
+  assert(astra_selector.selected_item->parent != astra_get_root_list());
+  ui_input(UI_HOME);  /* Long-press USER -> direct to Root! */
+  advance(200);
+  assert(in_astra && astra_selector.selected_item->parent == astra_get_root_list());
+  assert(astra_selector.selected_index == 0U);
+  assert(ui_tick_calls > 10U);
 
   /* Verify settings persistence hooks were invoked on confirms */
   assert(saved_count >= 10U);

@@ -259,16 +259,47 @@ void astra_draw_list_appearance(void)
   const uint8_t count = parent->child_num;
   if (count == 0) return;
 
-  /* Top header bar: primary title ("STM32C5" at root, submenu title inside submenus) + divider line */
+  /* Top header bar: title (with '<' back indicator in submenus) + right index / EDIT pill + divider */
   const astra_tone_t header_tone = (parent->layer == 0) ? ASTRA_TONE_BLUE : astra_selector.selected_item->tone;
   oled_set_draw_color(0);
   oled_draw_box(0, 0, OLED_WIDTH, LIST_INFO_BAR_HEIGHT);
   astra_driver_set_accent(0, 0, OLED_WIDTH, LIST_INFO_BAR_HEIGHT, header_tone);
   oled_set_draw_color(1);
   astra_set_font(ASTRA_FONT_TITLE);
-  oled_draw_UTF8(LIST_ITEM_LEFT_MARGIN, 18, parent->content != NULL ? parent->content : "STM32C5");
-  oled_draw_H_line(0, (int16_t)(LIST_INFO_BAR_HEIGHT - 2), OLED_WIDTH);
+  if (parent->layer > 0)
+  {
+    char title_buf[32];
+    snprintf(title_buf, sizeof(title_buf), "< %s", parent->content != NULL ? parent->content : "");
+    oled_draw_UTF8(LIST_ITEM_LEFT_MARGIN, 18, title_buf);
+  }
+  else
+  {
+    oled_draw_UTF8(LIST_ITEM_LEFT_MARGIN, 18, parent->content != NULL ? parent->content : "STM32C5");
+  }
+
+  /* Right-side header status: EDIT badge when adjusting a slider, else item index (e.g. 2/4) */
   astra_set_font(u8g2_font_my_chinese);
+  if (astra_is_editing_slider())
+  {
+    const char *tag = "EDIT";
+    const int16_t tw = oled_get_UTF8_width(tag);
+    const int16_t rx = (int16_t)(OLED_WIDTH - tw - 10);
+    astra_driver_set_accent((int16_t)(rx - 2), 0, (int16_t)(tw + 10), LIST_INFO_BAR_HEIGHT - 2, ASTRA_TONE_AMBER);
+    oled_draw_R_box(rx, 3, (int16_t)(tw + 6), 16, 2);
+    oled_set_draw_color(0);
+    oled_draw_UTF8((int16_t)(rx + 3), 16, tag);
+    oled_set_draw_color(1);
+  }
+  else
+  {
+    char idx_buf[12];
+    snprintf(idx_buf, sizeof(idx_buf), "%u/%u", (unsigned)(astra_selector.selected_index + 1U), (unsigned)count);
+    const int16_t iw = oled_get_UTF8_width(idx_buf);
+    const int16_t ix = (int16_t)(OLED_WIDTH - iw - 6);
+    astra_driver_set_accent((int16_t)(ix - 2), 0, (int16_t)(iw + 8), LIST_INFO_BAR_HEIGHT - 2, ASTRA_TONE_SLATE);
+    oled_draw_UTF8(ix, 17, idx_buf);
+  }
+  oled_draw_H_line(0, (int16_t)(LIST_INFO_BAR_HEIGHT - 2), OLED_WIDTH);
 
   /* Right-side scrollbar below the header bar */
   const int16_t bar_top = LIST_INFO_BAR_HEIGHT;
@@ -348,7 +379,18 @@ void astra_draw_list_item(void)
       continue;
 
     oled_set_draw_color(1);
-    astra_draw_list_icon(item->icon, x_item, y_mid);
+    if (item->active_mark)
+    {
+      /* Active mode indicator: filled circle accent in MINT */
+      astra_driver_set_accent(x_item, (int16_t)(y_mid - 5), 12, 10, ASTRA_TONE_MINT);
+      oled_draw_box((int16_t)(x_item + 3), (int16_t)(y_mid - 2), 5, 5);
+      oled_draw_pixel((int16_t)(x_item + 5), (int16_t)(y_mid - 3));
+      oled_draw_pixel((int16_t)(x_item + 5), (int16_t)(y_mid + 3));
+    }
+    else
+    {
+      astra_draw_list_icon(item->icon, x_item, y_mid);
+    }
 
     /* Item label */
     astra_set_font(u8g2_font_my_chinese);
@@ -360,6 +402,8 @@ void astra_draw_list_item(void)
       astra_switch_item_t *sw = astra_to_switch_item(item);
       const int16_t sx = OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN - 14;
       const int16_t sy = (int16_t)(y_mid - 5);
+      astra_driver_set_accent((int16_t)(sx - 2), (int16_t)(sy - 2), 22, 15,
+                              *(sw->value) ? ASTRA_TONE_MINT : ASTRA_TONE_SLATE);
       oled_draw_frame(sx, sy, 17, 11);
       if (*(sw->value))
       {
@@ -399,20 +443,57 @@ void astra_draw_list_item(void)
           oled_draw_R_frame((int16_t)(vx - 3), (int16_t)(y_top + 2), (int16_t)(vw + 6), (int16_t)(SELECTOR_HEIGHT - 4), 2);
           oled_draw_str(vx, y_base, val_str);
         }
+
+        /* Continuous numeric slider: draw crisp 2 px bottom progress bar across row */
+        if (!sl->wrap_enabled && sl->value_max > sl->value_min)
+        {
+          const int16_t bar_x = (int16_t)(x_item + 2);
+          const int16_t bar_w = (int16_t)(OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN - bar_x + 4);
+          const int16_t bar_y = (int16_t)(y_top + SELECTOR_HEIGHT - 2);
+          int32_t span = (int32_t)sl->value_max - (int32_t)sl->value_min;
+          int32_t pos = (int32_t)(*sl->value) - (int32_t)sl->value_min;
+          if (pos < 0) pos = 0;
+          if (pos > span) pos = span;
+          int16_t fill_w = (int16_t)((pos * bar_w) / span);
+          if (fill_w < 2 && pos > 0) fill_w = 2;
+          oled_set_draw_color(0);
+          oled_draw_box(bar_x, bar_y, bar_w, 2);
+          oled_set_draw_color(1);
+          if (fill_w > 0) oled_draw_box(bar_x, bar_y, fill_w, 2);
+        }
       }
       else
       {
+        if (item->badge_tone != ASTRA_TONE_SLATE)
+          astra_driver_set_accent(vx, y_top, (int16_t)(vw + 4), SELECTOR_HEIGHT, item->badge_tone);
         oled_draw_str(vx, y_base, val_str);
       }
     }
-    else if (item->badge != NULL && item->badge[0] != '\0')
+    else
     {
-      const int16_t bw = oled_get_str_width(item->badge);
-      const int16_t bx = (int16_t)(OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN - bw + 2);
-      if (bx > x_item + 16 + oled_get_UTF8_width(item->content))
+      const bool has_chevron = (item->type == list_item);
+      const int16_t right_edge = (int16_t)(OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN + 2);
+      if (has_chevron)
       {
-        astra_driver_set_accent(bx, y_top, (int16_t)(bw + 4), SELECTOR_HEIGHT, ASTRA_TONE_SLATE);
-        oled_draw_str(bx, y_base, item->badge);
+        const int16_t cx = (int16_t)(right_edge - 3);
+        astra_driver_set_accent((int16_t)(cx - 2), (int16_t)(y_mid - 4), 8, 9, ASTRA_TONE_SLATE);
+        oled_draw_pixel((int16_t)(cx - 1), (int16_t)(y_mid - 3));
+        oled_draw_pixel(cx, (int16_t)(y_mid - 2));
+        oled_draw_pixel((int16_t)(cx + 1), (int16_t)(y_mid - 1));
+        oled_draw_pixel((int16_t)(cx + 2), y_mid);
+        oled_draw_pixel((int16_t)(cx + 1), (int16_t)(y_mid + 1));
+        oled_draw_pixel(cx, (int16_t)(y_mid + 2));
+        oled_draw_pixel((int16_t)(cx - 1), (int16_t)(y_mid + 3));
+      }
+      if (item->badge != NULL && item->badge[0] != '\0')
+      {
+        const int16_t bw = oled_get_str_width(item->badge);
+        const int16_t bx = (int16_t)(right_edge - bw - (has_chevron ? 9 : 0));
+        if (bx > x_item + 16 + oled_get_UTF8_width(item->content))
+        {
+          astra_driver_set_accent(bx, y_top, (int16_t)(bw + 4), SELECTOR_HEIGHT, item->badge_tone);
+          oled_draw_str(bx, y_base, item->badge);
+        }
       }
     }
   }

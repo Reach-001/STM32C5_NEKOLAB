@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-typedef enum { UI_PREVIOUS, UI_NEXT, UI_ENTER, UI_BACK } ui_event_t;
+typedef enum { UI_PREVIOUS, UI_NEXT, UI_ENTER, UI_BACK, UI_HOME } ui_event_t;
 
 void ui_init(void);
 void ui_input(ui_event_t event);

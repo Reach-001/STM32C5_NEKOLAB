@@ -21,6 +21,7 @@ typedef struct
   uint8_t rgb_index;
   uint8_t rgb_brightness;
   uint8_t uart_packed[3]; /* USART1, UART4, UART5: bit7=en, bits6..4=baud_idx, bits1..0=fmt */
+  uint8_t key_sound_mode; /* 0 = default(ON), 1 = OFF, 2 = ON */
 } app_settings_t;
 
 bool settings_load(app_settings_t *out);

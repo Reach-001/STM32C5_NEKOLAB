@@ -40,7 +40,8 @@ typedef struct __attribute__((aligned(4)))
   uint8_t rgb_index;
   uint8_t rgb_brightness;
   uint8_t uart_packed[3];
-  uint8_t reserved[3];
+  uint8_t key_sound_mode;
+  uint8_t reserved[2];
   uint32_t crc32;
 } settings_record_t;
 
@@ -120,6 +121,7 @@ static void pack_record(const app_settings_t *in, uint16_t seq, settings_record_
   rec->rgb_index = in->rgb_index;
   rec->rgb_brightness = in->rgb_brightness;
   memcpy(rec->uart_packed, in->uart_packed, sizeof(rec->uart_packed));
+  rec->key_sound_mode = in->key_sound_mode;
   rec->crc32 = calc_crc32(rec, sizeof(settings_record_t) - sizeof(uint32_t));
 }
 
@@ -136,6 +138,7 @@ static void unpack_record(const settings_record_t *rec, app_settings_t *out)
   out->rgb_index = rec->rgb_index;
   out->rgb_brightness = rec->rgb_brightness;
   memcpy(out->uart_packed, rec->uart_packed, sizeof(out->uart_packed));
+  out->key_sound_mode = rec->key_sound_mode;
 }
 
 static void flash_abort_cleanup(void)
