@@ -1,4 +1,5 @@
 set(ASTRA_SOURCES
+  third_party/astra_lite/astra_anim.c
   third_party/astra_lite/astra_ui_draw_driver.c
   third_party/astra_lite/astra_ui_item.c
   third_party/astra_lite/astra_ui_drawer.c

@@ -419,12 +419,18 @@ int main(void)
   ui_input(UI_ENTER); /* Enter Tone submenu */
   advance(300);
   assert(strcmp(astra_selector.selected_item->content, "Do - Si") == 0);
-  ui_input(UI_ENTER); /* enter edit */
-  ui_input(UI_NEXT);  /* Do -> Re (plays preview beep!) */
+  ui_input(UI_ENTER); /* Enter interactive 7-key Piano Easter Egg! */
+  advance(900);
+  assert(astra_is_in_user_item());
+  ui_input(UI_NEXT);  /* Do -> Re (strikes key + spawns musical note!) */
   ui_input(UI_NEXT);  /* Re -> Mi */
-  ui_input(UI_ENTER); /* confirm Mi */
+  ui_input(UI_ENTER); /* Re-strike Mi */
+  advance(200);
   assert(sample.buzzer_tone == DEVICE_BUZZER_TONE_NOTE && sample.buzzer_note == 2U);
   assert(device_buzzer_frequency_hz() == 2637U);
+  ui_input(UI_BACK);  /* Exit Piano -> saves Mi */
+  advance(900);
+  assert(!astra_is_in_user_item());
 
   ui_input(UI_NEXT);  /* Custom Hz (200..8000, step=1 slow, +200 fast) */
   assert(strcmp(astra_selector.selected_item->content, "Custom Hz") == 0);
@@ -624,12 +630,21 @@ int main(void)
   ui_input(UI_BACK);
   advance(300);
 
-  /* 6. System Info (2-page SYSTEM <-> TASK TOP) & Standby Dashboard exit/re-entry */
+  /* 6. System Info (2-page SYSTEM <-> TASK TOP) & Modal Confirm Dialog */
   select_root_index(4U);
   ui_input(UI_ENTER);
   advance(900);
   assert(astra_is_in_user_item() && sys_page == 0U);
-  ui_input(UI_NEXT); /* Flip to 2/2 TASK TOP */
+  ui_input(UI_ENTER); /* Opens modal Factory Reset dialog (default = Cancel) */
+  advance(200);
+  assert(astra_dialog_is_open() && astra_dialog.choice == 0);
+  ui_input(UI_NEXT);  /* Spring cursor slides to Reset (choice = 1) */
+  advance(150);
+  assert(astra_dialog.choice == 1);
+  ui_input(UI_BACK);  /* Dismiss without resetting */
+  advance(350);
+  assert(!astra_dialog_is_open());
+  ui_input(UI_NEXT);  /* Flip to 2/2 TASK TOP */
   advance(200);
   assert(sys_page == 1U);
   ui_input(UI_ENTER); /* Clear Top stats */
@@ -637,11 +652,18 @@ int main(void)
   ui_input(UI_BACK);
   advance(900);
 
-  /* Back at root -> Standby Dashboard (in_astra == false) */
+  /* Back at root -> Standby Dashboard (in_astra == false) + verify odometer rolling on uptime & ADC */
   ui_input(UI_BACK);
   assert(!in_astra);
   advance(300);
   assert(count_non_bg_pixels() > 400U);
+  tick = ((tick / 1000U) + 2U) * 1000U + 50U;
+  sample.adc_mv = 2480U;
+  ui_poll(tick, true);
+  assert(roll_stby_uptime.active && roll_stby_adc_mv.active);
+  assert(astra_is_animating());
+  advance(400);
+  assert(!roll_stby_uptime.active && !roll_stby_adc_mv.active);
 
   /* Press Dial on Standby -> ad_astra() re-enters Astra UI Lite! */
   ui_input(UI_ENTER);

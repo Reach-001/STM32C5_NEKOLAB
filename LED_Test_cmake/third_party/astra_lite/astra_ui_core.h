@@ -22,6 +22,8 @@ extern bool astra_is_in_user_item(void);
 extern bool astra_is_editing_slider(void);
 extern bool astra_is_animating(void);
 extern void astra_set_frame_dt(uint32_t dt_ms);
+extern float astra_frame_dt_sec(void);
+extern void astra_mark_animating(void);
 extern void astra_animation(float *_pos, float _posTrg, float _speed);
 
 extern void astra_refresh_info_bar(void);

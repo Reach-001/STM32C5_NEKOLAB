@@ -12,6 +12,7 @@
 bool in_astra = false;
 
 static float frame_dt_scale = 1.0f;
+static float frame_dt_sec = 0.016f;
 static bool any_animating = false;
 
 void astra_set_frame_dt(uint32_t dt_ms)
@@ -19,13 +20,25 @@ void astra_set_frame_dt(uint32_t dt_ms)
   if (dt_ms < 4U) dt_ms = 4U;
   if (dt_ms > 48U) dt_ms = 48U;
   frame_dt_scale = (float)dt_ms / 16.0f;
+  frame_dt_sec = (float)dt_ms * 0.001f;
   any_animating = false;
+}
+
+float astra_frame_dt_sec(void)
+{
+  return frame_dt_sec;
+}
+
+void astra_mark_animating(void)
+{
+  any_animating = true;
 }
 
 bool astra_is_animating(void)
 {
   return any_animating || !astra_exit_animation_finished
          || astra_info_bar.is_running || astra_pop_up.is_running
+         || astra_dialog.open || astra_dialog.closing
          || astra_is_editing_slider();
 }
 
@@ -105,6 +118,13 @@ void astra_refresh_widget_core_position(void)
 {
   astra_refresh_info_bar();
   astra_refresh_pop_up();
+  if (astra_dialog.open || astra_dialog.closing)
+  {
+    if (astra_spring_update(&astra_dialog.y_spring, frame_dt_sec)) any_animating = true;
+    if (astra_spring_update(&astra_dialog.btn_spring, frame_dt_sec)) any_animating = true;
+    if (astra_dialog.closing && astra_dialog.y_spring.rest)
+      astra_dialog.closing = false;
+  }
 }
 
 void astra_init_list(void)
@@ -120,6 +140,7 @@ void astra_init_list(void)
   astra_selector.y_selector = (float)OLED_HEIGHT;
   astra_selector.y_selector_trg = (float)LIST_FONT_TOP_MARGIN;
   astra_selector.h_selector = (float)OLED_HEIGHT;
+  astra_selector.springs_inited = false;
   astra_camera.x_camera = 0.0f;
   astra_camera.x_camera_trg = 0.0f;
   astra_camera.y_camera = 0.0f;
@@ -182,8 +203,26 @@ void astra_refresh_selector_position(void)
   }
 
   astra_selector.h_selector_trg = (float)SELECTOR_HEIGHT;
-  astra_animation(&astra_selector.y_selector, astra_selector.y_selector_trg, 95.0f);
-  astra_animation(&astra_selector.w_selector, astra_selector.w_selector_trg, 95.0f);
+  if (!astra_selector.springs_inited)
+  {
+    astra_spring_init(&astra_selector.y_lead, ASTRA_MOTION_SNAPPY, astra_selector.y_selector, 1.0f);
+    astra_spring_init(&astra_selector.y_trail, ASTRA_MOTION_FOLLOW, astra_selector.y_selector, 1.0f);
+    astra_spring_init(&astra_selector.w_spring, ASTRA_MOTION_SNAPPY, astra_selector.w_selector_trg, 1.0f);
+    astra_spring_init(&astra_selector.x_wobble, ASTRA_MOTION_WOBBLE, 0.0f, 1.0f);
+    astra_selector.springs_inited = true;
+  }
+  astra_spring_set(&astra_selector.y_lead, astra_selector.y_selector_trg);
+  astra_spring_set(&astra_selector.y_trail, astra_selector.y_selector_trg);
+  astra_spring_set(&astra_selector.w_spring, astra_selector.w_selector_trg);
+  astra_spring_set(&astra_selector.x_wobble, 0.0f);
+
+  if (astra_spring_update(&astra_selector.y_lead, frame_dt_sec)) any_animating = true;
+  if (astra_spring_update(&astra_selector.y_trail, frame_dt_sec)) any_animating = true;
+  if (astra_spring_update(&astra_selector.w_spring, frame_dt_sec)) any_animating = true;
+  if (astra_spring_update(&astra_selector.x_wobble, frame_dt_sec)) any_animating = true;
+
+  astra_selector.y_selector = astra_selector.y_lead.value;
+  astra_selector.w_selector = astra_selector.w_spring.value;
   astra_animation(&astra_selector.h_selector, astra_selector.h_selector_trg, 95.5f);
 }
 

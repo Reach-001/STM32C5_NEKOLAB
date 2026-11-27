@@ -271,16 +271,16 @@ int16_t astra_drv_utf8_width(const char *str)
     if (cp == 0U) break;
     if (cp < 0x80U)
     {
-      char tmp[2] = { (char)cp, '\0' };
-      width = (int16_t)(width + (int16_t)u8g2_GetStrWidth(&astra_u8g2, tmp));
+      const int8_t gw = u8g2_GetGlyphWidth(&astra_u8g2, (uint16_t)cp);
+      if (gw > 0) width = (int16_t)(width + gw);
     }
     else
     {
       const uint16_t punct = map_cjk_punct(cp);
       if (punct != 0U)
       {
-        char tmp[2] = { (char)punct, '\0' };
-        width = (int16_t)(width + (int16_t)u8g2_GetStrWidth(&astra_u8g2, tmp));
+        const int8_t gw = u8g2_GetGlyphWidth(&astra_u8g2, punct);
+        if (gw > 0) width = (int16_t)(width + gw);
       }
       else
       {

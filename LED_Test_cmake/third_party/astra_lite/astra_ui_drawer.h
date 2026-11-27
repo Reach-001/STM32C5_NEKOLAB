@@ -16,6 +16,7 @@ extern uint8_t astra_exit_animation_status;
 extern void astra_draw_exit_animation(void);
 extern void astra_draw_info_bar(void);
 extern void astra_draw_pop_up(void);
+extern void astra_draw_dialog(void);
 extern void astra_draw_list_appearance(void);
 extern void astra_draw_list_item(void);
 extern void astra_draw_list_icon(astra_list_item_icon_t icon, int16_t x, int16_t y);

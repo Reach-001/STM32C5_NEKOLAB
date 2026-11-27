@@ -229,7 +229,8 @@ static void print_status(EmbeddedCli *cli)
   embeddedCliPrint(cli, line);
   if (s->adc_valid)
   {
-    (void)snprintf(line, sizeof(line), "ADC PA2: %u/4095 (%u mV)", (unsigned)s->adc_raw, (unsigned)s->adc_mv);
+    (void)snprintf(line, sizeof(line), "ADC PA2: %u/4095 (%u mV, VREF %u mV)",
+                   (unsigned)s->adc_raw, (unsigned)s->adc_mv, (unsigned)s->adc_vdda_mv);
     embeddedCliPrint(cli, line);
   }
   else

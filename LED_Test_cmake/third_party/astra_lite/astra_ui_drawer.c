@@ -8,6 +8,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 uint8_t astra_exit_animation_status = 0;
 
@@ -252,6 +253,70 @@ void astra_draw_pop_up(void)
   oled_set_draw_color(1);
 }
 
+void astra_draw_dialog(void)
+{
+  if (!astra_dialog.open && !astra_dialog.closing) return;
+
+  const int16_t cw = 204;
+  const int16_t ch = 88;
+  const int16_t cx = (int16_t)((OLED_WIDTH - cw) / 2);
+  const int16_t cy = (int16_t)lroundf(astra_dialog.y_spring.value);
+  if (cy >= OLED_HEIGHT + 8) return;
+
+  /* Drop shadow + dark halo mask */
+  oled_set_draw_color(1);
+  oled_draw_R_box((int16_t)(cx + 3), (int16_t)(cy + 3), cw, ch, 5);
+  oled_set_draw_color(0);
+  oled_draw_R_box((int16_t)(cx - 3), (int16_t)(cy - 3), (int16_t)(cw + 6), (int16_t)(ch + 6), 6);
+
+  /* Card background & amber frame */
+  astra_driver_set_accent((int16_t)(cx - 2), (int16_t)(cy - 2), (int16_t)(cw + 6), 28, ASTRA_TONE_AMBER);
+  astra_driver_set_accent((int16_t)(cx - 2), (int16_t)(cy + 26), (int16_t)(cw + 6), 30, ASTRA_TONE_NEUTRAL);
+  oled_set_draw_color(1);
+  oled_draw_R_frame(cx, cy, cw, ch, 5);
+  oled_draw_H_line((int16_t)(cx + 6), (int16_t)(cy + 24), (int16_t)(cw - 12));
+
+  /* Title */
+  astra_set_font(ASTRA_FONT_TITLE);
+  const int16_t tw = oled_get_UTF8_width(astra_dialog.title);
+  oled_draw_UTF8((int16_t)(cx + (cw - tw) / 2), (int16_t)(cy + 19), astra_dialog.title);
+
+  /* Body message */
+  astra_set_font(u8g2_font_my_chinese);
+  const int16_t mw = oled_get_UTF8_width(astra_dialog.message);
+  oled_draw_UTF8((int16_t)(cx + (cw - mw) / 2), (int16_t)(cy + 46), astra_dialog.message);
+
+  /* Two buttons at bottom: left (Cancel, BLUE) & right (Confirm, ROSE) */
+  const int16_t bw = 84;
+  const int16_t bh = 22;
+  const int16_t bx0 = (int16_t)(cx + 12);
+  const int16_t bx1 = (int16_t)(cx + cw - 12 - bw);
+  const int16_t by = (int16_t)(cy + ch - bh - 7);
+
+  astra_driver_set_accent((int16_t)(bx0 - 2), (int16_t)(by - 2), (int16_t)(bw + 4), (int16_t)(bh + 4), ASTRA_TONE_BLUE);
+  astra_driver_set_accent((int16_t)(bx1 - 2), (int16_t)(by - 2), (int16_t)(bw + 4), (int16_t)(bh + 4), ASTRA_TONE_ROSE);
+
+  oled_set_draw_color(1);
+  oled_draw_R_frame(bx0, by, bw, bh, 4);
+  oled_draw_R_frame(bx1, by, bw, bh, 4);
+
+  /* Button labels */
+  const int16_t ltw = oled_get_UTF8_width(astra_dialog.btn_left);
+  const int16_t rtw = oled_get_UTF8_width(astra_dialog.btn_right);
+  const int16_t bty = (int16_t)(by + (bh + oled_get_str_height()) / 2);
+  oled_draw_UTF8((int16_t)(bx0 + (bw - ltw) / 2), bty, astra_dialog.btn_left);
+  oled_draw_UTF8((int16_t)(bx1 + (bw - rtw) / 2), bty, astra_dialog.btn_right);
+
+  /* Spring-sliding XOR inverted button cursor */
+  float p = astra_dialog.btn_spring.value;
+  if (p < -0.08f) p = -0.08f;
+  if (p > 1.08f) p = 1.08f;
+  const int16_t cur_x = (int16_t)lroundf((float)bx0 + p * (float)(bx1 - bx0));
+  oled_set_draw_color(2);
+  oled_draw_R_box((int16_t)(cur_x + 1), (int16_t)(by + 1), (int16_t)(bw - 2), (int16_t)(bh - 2), 3);
+  oled_set_draw_color(1);
+}
+
 void astra_draw_list_appearance(void)
 {
   if (astra_selector.selected_item == NULL || astra_selector.selected_item->parent == NULL) return;
@@ -292,12 +357,32 @@ void astra_draw_list_appearance(void)
   }
   else
   {
+    static astra_roll_t header_roll;
+    static astra_list_item_t *last_parent;
+    static uint8_t last_idx;
     char idx_buf[12];
     snprintf(idx_buf, sizeof(idx_buf), "%u/%u", (unsigned)(astra_selector.selected_index + 1U), (unsigned)count);
+    if (last_parent != parent || !header_roll.inited)
+    {
+      astra_roll_reset(&header_roll, idx_buf);
+      last_parent = parent;
+      last_idx = astra_selector.selected_index;
+    }
+    else if (last_idx != astra_selector.selected_index)
+    {
+      int8_t dir = (astra_selector.selected_index > last_idx) ? 1 : -1;
+      if (last_idx == count - 1U && astra_selector.selected_index == 0U) dir = 1;
+      else if (last_idx == 0U && astra_selector.selected_index == count - 1U) dir = -1;
+      astra_roll_set(&header_roll, idx_buf, dir);
+      last_idx = astra_selector.selected_index;
+    }
+    if (astra_roll_update(&header_roll, astra_frame_dt_sec())) astra_mark_animating();
+
     const int16_t iw = oled_get_UTF8_width(idx_buf);
     const int16_t ix = (int16_t)(OLED_WIDTH - iw - 6);
     astra_driver_set_accent((int16_t)(ix - 2), 0, (int16_t)(iw + 8), LIST_INFO_BAR_HEIGHT - 2, ASTRA_TONE_SLATE);
-    oled_draw_UTF8(ix, 17, idx_buf);
+    astra_roll_draw_right(&header_roll, (int16_t)(OLED_WIDTH - 6), 17, 0, 0, OLED_WIDTH, LIST_INFO_BAR_HEIGHT - 2);
+    u8g2_SetMaxClipWindow(&astra_u8g2);
   }
   oled_draw_H_line(0, (int16_t)(LIST_INFO_BAR_HEIGHT - 2), OLED_WIDTH);
 
@@ -356,7 +441,10 @@ void astra_draw_list_item(void)
   for (uint8_t i = 0; i < parent->child_num; i++)
   {
     astra_list_item_t *item = parent->child_list_item[i];
-    const int16_t x_item = (int16_t)lroundf(astra_camera.x_camera) + LIST_ITEM_LEFT_MARGIN;
+    const int16_t wobble_x = (item == astra_selector.selected_item && astra_is_editing_slider())
+                               ? (int16_t)lroundf(astra_selector.x_wobble.value)
+                               : 0;
+    const int16_t x_item = (int16_t)((int16_t)lroundf(astra_camera.x_camera) + LIST_ITEM_LEFT_MARGIN + wobble_x);
     const int16_t y_base = (int16_t)lroundf(item->y_list_item + astra_camera.y_camera);
     const int16_t y_top = (int16_t)(y_base - baseline_offset);
     const int16_t y_mid = (int16_t)(y_top + SELECTOR_HEIGHT / 2);
@@ -400,33 +488,59 @@ void astra_draw_list_item(void)
     if (item->type == switch_item)
     {
       astra_switch_item_t *sw = astra_to_switch_item(item);
-      /* True semicircular 31x15 stadium pill (r=7) aligned on 8px color-grid boundary (x=194..224 -> cols 24..28):
-       * ON  = solid bright MINT stadium + round dark circular knob right (r=5) + bold '|' left
-       * OFF = hollow SLATE stadium outline + round solid knob left (r=4) + 'o' ring right (r=3) */
+      /* True semicircular 31x15 stadium pill (r=7) with second-order spring knob & velocity stretch:
+       * aligned on 8px color-grid boundary (x=194..224 -> cols 24..28) so selector never overwrites MINT/SLATE. */
       const int16_t sx = 194;
       const int16_t r = 7;
       const int16_t w = 31;
       const int16_t lx = (int16_t)(sx + r);
       const int16_t rx = (int16_t)(sx + w - 1 - r);
       const bool on = *(sw->value);
+      const float target_p = on ? 1.0f : 0.0f;
+      if (!sw->spring_inited)
+      {
+        astra_spring_init(&sw->knob_spring, ASTRA_MOTION_TOGGLE, target_p, (float)(rx - lx));
+        sw->spring_inited = true;
+      }
+      astra_spring_set(&sw->knob_spring, target_p);
+      if (astra_spring_update(&sw->knob_spring, astra_frame_dt_sec())) astra_mark_animating();
+
+      float p = sw->knob_spring.value;
+      if (p < -0.08f) p = -0.08f;
+      if (p > 1.08f) p = 1.08f;
+      const int16_t kx = (int16_t)lroundf((float)lx + p * (float)(rx - lx));
+      int16_t stretch = (int16_t)lroundf(fabsf(sw->knob_spring.vel) * 0.25f);
+      if (stretch > 2) stretch = 2;
+      const bool visual_on = (p >= 0.5f);
+
       astra_driver_set_accent(192, y_top, (int16_t)(OLED_WIDTH - 192 - 6), SELECTOR_HEIGHT,
-                              on ? ASTRA_TONE_MINT : ASTRA_TONE_SLATE);
-      if (on)
+                              visual_on ? ASTRA_TONE_MINT : ASTRA_TONE_SLATE);
+      if (visual_on)
       {
         oled_set_draw_color(1);
         astra_drv_draw_pill_box(sx, y_mid, w, r);
         oled_set_draw_color(0);
-        astra_drv_draw_disc(rx, y_mid, 5);
-        oled_draw_V_line((int16_t)(sx + 8), (int16_t)(y_mid - 3), 7);
-        oled_draw_V_line((int16_t)(sx + 9), (int16_t)(y_mid - 3), 7);
+        if (stretch > 0)
+          astra_drv_draw_pill_box((int16_t)(kx - 5 - stretch), y_mid, (int16_t)(11 + stretch * 2), 5);
+        else
+          astra_drv_draw_disc(kx, y_mid, 5);
+        if (kx > lx + 5)
+        {
+          oled_draw_V_line((int16_t)(sx + 8), (int16_t)(y_mid - 3), 7);
+          oled_draw_V_line((int16_t)(sx + 9), (int16_t)(y_mid - 3), 7);
+        }
         oled_set_draw_color(1);
       }
       else
       {
         oled_set_draw_color(1);
         astra_drv_draw_pill_frame(sx, y_mid, w, r);
-        astra_drv_draw_disc(lx, y_mid, 4);
-        oled_draw_circle((int16_t)(rx - 1), y_mid, 3);
+        if (stretch > 0)
+          astra_drv_draw_pill_box((int16_t)(kx - 4 - stretch), y_mid, (int16_t)(9 + stretch * 2), 4);
+        else
+          astra_drv_draw_disc(kx, y_mid, 4);
+        if (kx < rx - 5)
+          oled_draw_circle((int16_t)(rx - 1), y_mid, 3);
       }
     }
     else if (item->type == slider_item)
@@ -437,8 +551,24 @@ void astra_draw_list_item(void)
         sl->format_function(*sl->value, val_str, sizeof(val_str));
       else
         snprintf(val_str, sizeof(val_str), "%d", (int)(*sl->value));
+
+      if (!sl->roll_inited)
+      {
+        astra_roll_reset(&sl->val_roll, val_str);
+        sl->last_val = *sl->value;
+        sl->roll_inited = true;
+      }
+      else if (*sl->value != sl->last_val || strcmp(sl->val_roll.text, val_str) != 0)
+      {
+        const int8_t dir = (*sl->value >= sl->last_val) ? 1 : -1;
+        astra_roll_set(&sl->val_roll, val_str, dir);
+        sl->last_val = *sl->value;
+      }
+      if (astra_roll_update(&sl->val_roll, astra_frame_dt_sec())) astra_mark_animating();
+
+      const int16_t right_x = (int16_t)(OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN + 2 + wobble_x);
       const int16_t vw = oled_get_str_width(val_str);
-      const int16_t vx = (int16_t)(OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN - vw + 2);
+      const int16_t vx = (int16_t)(right_x - vw);
 
       if (sl->is_confirmed)
       {
@@ -448,20 +578,20 @@ void astra_draw_list_item(void)
           oled_set_draw_color(1);
           oled_draw_R_box((int16_t)(vx - 3), (int16_t)(y_top + 2), (int16_t)(vw + 6), (int16_t)(SELECTOR_HEIGHT - 4), 2);
           oled_set_draw_color(0);
-          oled_draw_str(vx, y_base, val_str);
+          astra_roll_draw_right(&sl->val_roll, right_x, y_base, 0, LIST_INFO_BAR_HEIGHT, OLED_WIDTH - 6, OLED_HEIGHT);
           oled_set_draw_color(1);
         }
         else
         {
           oled_draw_R_frame((int16_t)(vx - 3), (int16_t)(y_top + 2), (int16_t)(vw + 6), (int16_t)(SELECTOR_HEIGHT - 4), 2);
-          oled_draw_str(vx, y_base, val_str);
+          astra_roll_draw_right(&sl->val_roll, right_x, y_base, 0, LIST_INFO_BAR_HEIGHT, OLED_WIDTH - 6, OLED_HEIGHT);
         }
 
         /* Continuous numeric slider: draw crisp 2 px bottom progress bar across row */
         if (!sl->wrap_enabled && sl->value_max > sl->value_min)
         {
           const int16_t bar_x = (int16_t)(x_item + 2);
-          const int16_t bar_w = (int16_t)(OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN - bar_x + 4);
+          const int16_t bar_w = (int16_t)(OLED_WIDTH - LIST_ITEM_RIGHT_MARGIN - bar_x + 4 + wobble_x);
           const int16_t bar_y = (int16_t)(y_top + SELECTOR_HEIGHT - 2);
           int32_t span = (int32_t)sl->value_max - (int32_t)sl->value_min;
           int32_t pos = (int32_t)(*sl->value) - (int32_t)sl->value_min;
@@ -479,7 +609,7 @@ void astra_draw_list_item(void)
       {
         if (item->badge_tone != ASTRA_TONE_SLATE)
           astra_driver_set_accent(vx, y_top, (int16_t)(vw + 4), SELECTOR_HEIGHT, item->badge_tone);
-        oled_draw_str(vx, y_base, val_str);
+        astra_roll_draw_right(&sl->val_roll, right_x, y_base, 0, LIST_INFO_BAR_HEIGHT, OLED_WIDTH - 6, OLED_HEIGHT);
       }
     }
     else
@@ -500,12 +630,35 @@ void astra_draw_list_item(void)
       }
       if (item->badge != NULL && item->badge[0] != '\0')
       {
+        /* Small 4-slot odometer cache keyed by item pointer so live numeric badges (e.g. ADC mV) roll smoothly */
+        static struct { const astra_list_item_t *owner; astra_roll_t roll; } badge_rolls[4];
+        static unsigned badge_rr;
+        unsigned slot = 4U;
+        for (unsigned k = 0; k < 4U; ++k)
+        {
+          if (badge_rolls[k].owner == item) { slot = k; break; }
+        }
+        if (slot == 4U)
+        {
+          slot = badge_rr++ & 3U;
+          badge_rolls[slot].owner = item;
+          astra_roll_reset(&badge_rolls[slot].roll, item->badge);
+        }
+        else if (strcmp(badge_rolls[slot].roll.text, item->badge) != 0)
+        {
+          const int8_t dir = (strcmp(item->badge, badge_rolls[slot].roll.text) >= 0) ? 1 : -1;
+          astra_roll_set(&badge_rolls[slot].roll, item->badge, dir);
+        }
+        if (astra_roll_update(&badge_rolls[slot].roll, astra_frame_dt_sec())) astra_mark_animating();
+
+        const int16_t badge_right = (int16_t)(right_edge - (has_chevron ? 9 : 0));
         const int16_t bw = oled_get_str_width(item->badge);
-        const int16_t bx = (int16_t)(right_edge - bw - (has_chevron ? 9 : 0));
+        const int16_t bx = (int16_t)(badge_right - bw);
         if (bx > x_item + 16 + oled_get_UTF8_width(item->content))
         {
           astra_driver_set_accent(bx, y_top, (int16_t)(bw + 4), SELECTOR_HEIGHT, item->badge_tone);
-          oled_draw_str(bx, y_base, item->badge);
+          astra_roll_draw_right(&badge_rolls[slot].roll, badge_right, y_base,
+                                0, LIST_INFO_BAR_HEIGHT, OLED_WIDTH - 6, OLED_HEIGHT);
         }
       }
     }
@@ -563,10 +716,20 @@ void astra_draw_selector(void)
 {
   if (astra_selector.selected_item == NULL) return;
 
-  const int16_t x = (int16_t)lroundf(astra_camera.x_camera) + LIST_ITEM_LEFT_MARGIN;
-  const int16_t y = (int16_t)lroundf(astra_selector.y_selector + astra_camera.y_camera);
+  const int16_t wobble_x = astra_is_editing_slider() ? (int16_t)lroundf(astra_selector.x_wobble.value) : 0;
+  const int16_t x = (int16_t)((int16_t)lroundf(astra_camera.x_camera) + LIST_ITEM_LEFT_MARGIN + wobble_x);
+
+  /* Jelly cursor: fast leading edge + follow trailing edge stretch along motion direction */
+  float y_a = astra_selector.y_lead.value;
+  float y_b = astra_selector.springs_inited ? astra_selector.y_trail.value : y_a;
+  if (y_a - y_b > 14.0f) y_b = y_a - 14.0f;
+  if (y_b - y_a > 14.0f) y_b = y_a + 14.0f;
+  const float y_top_f = (y_a < y_b) ? y_a : y_b;
+  const float y_bot_f = ((y_a > y_b) ? y_a : y_b) + astra_selector.h_selector;
+
+  const int16_t y = (int16_t)lroundf(y_top_f + astra_camera.y_camera);
   const int16_t w = (int16_t)lroundf(astra_selector.w_selector);
-  const int16_t h = (int16_t)lroundf(astra_selector.h_selector);
+  const int16_t h = (int16_t)lroundf(y_bot_f - y_top_f);
 
   astra_tone_t tone = astra_selector.selected_item->tone;
   if (astra_selector.selected_item->type == slider_item
@@ -613,6 +776,7 @@ void astra_draw_widget(void)
 {
   astra_draw_info_bar();
   astra_draw_pop_up();
+  astra_draw_dialog();
 }
 
 void astra_draw_list(void)

@@ -6,6 +6,7 @@
 #ifndef ASTRA_UI_ITEM_H
 #define ASTRA_UI_ITEM_H
 
+#include "astra_anim.h"
 #include "astra_ui_draw_driver.h"
 
 #include <stdbool.h>
@@ -63,6 +64,39 @@ extern astra_pop_up_t astra_pop_up;
 extern void astra_push_pop_up(const char *_content, const uint16_t _span);
 /*** 弹窗 ***/
 
+/*** 模态确认弹窗 ***/
+typedef void (*astra_dialog_cb_t)(int choice); /* 0 = left/cancel, 1 = right/confirm, -1 = back */
+
+typedef enum
+{
+  ASTRA_DIALOG_PREV = 0,
+  ASTRA_DIALOG_NEXT,
+  ASTRA_DIALOG_ENTER,
+  ASTRA_DIALOG_BACK,
+} astra_dialog_act_t;
+
+typedef struct astra_dialog_t
+{
+  char title[ASTRA_TEXT_MAX];
+  char message[ASTRA_TEXT_MAX];
+  char btn_left[24];
+  char btn_right[24];
+  int choice;
+  bool open;
+  bool closing;
+  astra_spring_t y_spring;
+  astra_spring_t btn_spring;
+  astra_dialog_cb_t cb;
+} astra_dialog_t;
+
+extern astra_dialog_t astra_dialog;
+extern void astra_push_dialog(const char *title, const char *message,
+                              const char *btn_left, const char *btn_right,
+                              int default_choice, astra_dialog_cb_t cb);
+extern bool astra_dialog_is_open(void);
+extern void astra_dialog_input(astra_dialog_act_t act);
+/*** 模态确认弹窗 ***/
+
 /*** 列表项 ***/
 #define MAX_LIST_CHILD_NUM     12
 #define MAX_LIST_LAYER         10
@@ -119,6 +153,8 @@ typedef struct astra_switch_item_t
   astra_list_item_t base_item;
 
   bool *value;
+  astra_spring_t knob_spring;
+  bool spring_inited;
   void (*init_function)(void);
   void (*exit_function)(void);
 } astra_switch_item_t;
@@ -142,6 +178,9 @@ typedef struct astra_slider_item_t
   uint8_t value_step;
   int16_t value_max;
   int16_t value_min;
+  astra_roll_t val_roll;
+  int16_t last_val;
+  bool roll_inited;
   void (*init_function)(void);
   void (*exit_function)(void);
   void (*change_function)(void); /* Optional live callback on increment/decrement. */
@@ -194,6 +233,8 @@ extern bool astra_push_item_to_list(astra_list_item_t *_parent, astra_list_item_
 typedef struct astra_selector_t
 {
   float y_selector, y_selector_trg, w_selector, w_selector_trg, h_selector, h_selector_trg;
+  astra_spring_t y_lead, y_trail, w_spring, x_wobble;
+  bool springs_inited;
   uint8_t selected_index;
   astra_list_item_t *selected_item;
 } astra_selector_t;

@@ -213,18 +213,64 @@ uint16_t device_settings_saved_count(void)
   return settings_save_count();
 }
 
+static uint16_t adc_vdda_mv = 3300U;
+
 static bool adc_init(void)
 {
   hal_adc_handle_t *adc = mx_adc1_gethandle();
-  const hal_adc_channel_config_t channel = {
+  const hal_adc_channel_config_t vref_ch = {
     .group = HAL_ADC_GROUP_REGULAR,
     .sequencer_rank = 1,
-    .sampling_time = HAL_ADC_SAMPLING_TIME_139CYCLES,
-    .input_mode = HAL_ADC_IN_SINGLE_ENDED
+    .sampling_time = HAL_ADC_SAMPLING_TIME_289CYCLES,
+    .input_mode = HAL_ADC_IN_SINGLE_ENDED,
+  };
+  const hal_adc_channel_config_t pa2_ch = {
+    .group = HAL_ADC_GROUP_REGULAR,
+    .sequencer_rank = 1,
+    .sampling_time = HAL_ADC_SAMPLING_TIME_289CYCLES,
+    .input_mode = HAL_ADC_IN_SINGLE_ENDED,
+  };
+  const hal_adc_ovs_config_t ovs = {
+    .scope = HAL_ADC_OVS_REG_CONTINUED,
+    .discont = HAL_ADC_OVS_CONT,
+    .ratio = 16U,
+    .shift = 4U,
   };
 
-  return HAL_RCC_ADCDAC_SetKernelClkPrescaler(HAL_RCC_ADCDAC_PRESCALER4) == HAL_OK
-         && HAL_ADC_SetConfigChannel(adc, HAL_ADC_CHANNEL_2, &channel) == HAL_OK
+  if (HAL_RCC_ADCDAC_SetKernelClkPrescaler(HAL_RCC_ADCDAC_PRESCALER4) != HAL_OK)
+    return false;
+  if (HAL_ADC_SetConfigOverSampling(adc, HAL_ADC_OVS_1, &ovs) != HAL_OK)
+    return false;
+
+  /* 1. Measure factory-calibrated internal VREFINT (16x hardware oversampled) to get true VDDA/VREF+. */
+  adc_vdda_mv = 3300U;
+  if (HAL_ADC_SetConfigChannel(adc, HAL_ADC_CHANNEL_VREFINT, &vref_ch) == HAL_OK
+      && HAL_ADC_Start(adc) == HAL_OK
+      && HAL_ADC_Calibrate(adc) == HAL_OK)
+  {
+    LL_ADC_ClearFlag_EOC(ADC1);
+    if (HAL_ADC_REG_StartConv(adc) == HAL_OK)
+    {
+      const uint32_t t0 = HAL_GetTick();
+      while (LL_ADC_IsActiveFlag_EOC(ADC1) == 0U && HAL_GetTick() - t0 < 10U) {}
+      if (LL_ADC_IsActiveFlag_EOC(ADC1) != 0U)
+      {
+        const uint32_t vref_raw = (uint32_t)HAL_ADC_REG_ReadConversionData(adc);
+        if (vref_raw > 500U && vref_raw < 3500U)
+        {
+          const uint32_t vdda = LL_ADC_CALC_VREFANALOG_VOLTAGE(vref_raw, LL_ADC_RESOLUTION_12B);
+          if (vdda >= 2400U && vdda <= 3600U)
+            adc_vdda_mv = (uint16_t)vdda;
+        }
+      }
+      (void)HAL_ADC_REG_StopConv(adc);
+    }
+    (void)HAL_ADC_Stop(adc);
+  }
+  state.adc_vdda_mv = adc_vdda_mv;
+
+  /* 2. Configure PA2 (ADC1_IN2) with max 289-cycle sampling + 16x oversampling and run self-calibration. */
+  return HAL_ADC_SetConfigChannel(adc, HAL_ADC_CHANNEL_2, &pa2_ch) == HAL_OK
          && HAL_ADC_Start(adc) == HAL_OK
          && HAL_ADC_Calibrate(adc) == HAL_OK;
 }
@@ -537,7 +583,8 @@ static void adc_poll(uint32_t now)
   if (LL_ADC_IsActiveFlag_EOC(ADC1) != 0U)
   {
     state.adc_raw = (uint16_t)HAL_ADC_REG_ReadConversionData(adc);
-    state.adc_mv = (uint16_t)(((uint32_t)state.adc_raw * 3300U + 2047U) / 4095U);
+    (void)HAL_ADC_REG_StopConv(adc);
+    state.adc_mv = (uint16_t)(((uint32_t)state.adc_raw * adc_vdda_mv + 2047U) / 4095U);
     state.adc_sample_at = now;
     state.adc_valid = true;
     adc_converting = false;
@@ -613,7 +660,7 @@ void device_poll(uint32_t now)
   ext_flash_poll(now);
   rgb_poll();
   adc_poll(now);
-  if (now - adc_at >= 1000U)
+  if (now - adc_at >= 250U)
   {
     adc_at = now;
     (void)adc_start_nonblocking();

@@ -35,6 +35,8 @@ void astra_reset_pools(void)
   pool_button_used = 0U;
   pool_slider_used = 0U;
   pool_user_used = 0U;
+  memset(&astra_dialog, 0, sizeof(astra_dialog));
+  astra_selector.springs_inited = false;
 }
 
 static const void *astra_font = NULL;
@@ -117,6 +119,48 @@ void astra_push_pop_up(const char *_content, const uint16_t _span)
   int16_t w = oled_get_UTF8_width(astra_pop_up.content) + POP_UP_OFFSET;
   if (w > OLED_WIDTH - 20) w = OLED_WIDTH - 20;
   astra_pop_up.w_pop_up_trg = (float)w;
+}
+
+astra_dialog_t astra_dialog;
+
+void astra_push_dialog(const char *title, const char *message,
+                       const char *btn_left, const char *btn_right,
+                       int default_choice, astra_dialog_cb_t cb)
+{
+  copy_text(astra_dialog.title, sizeof(astra_dialog.title), title);
+  copy_text(astra_dialog.message, sizeof(astra_dialog.message), message);
+  copy_text(astra_dialog.btn_left, sizeof(astra_dialog.btn_left), btn_left != NULL ? btn_left : "Cancel");
+  copy_text(astra_dialog.btn_right, sizeof(astra_dialog.btn_right), btn_right != NULL ? btn_right : "OK");
+  astra_dialog.choice = (default_choice == 1) ? 1 : 0;
+  astra_dialog.cb = cb;
+  astra_dialog.open = true;
+  astra_dialog.closing = false;
+  astra_spring_init(&astra_dialog.y_spring, ASTRA_MOTION_BOUNCY, (float)(OLED_HEIGHT + 16), 1.0f);
+  astra_spring_set(&astra_dialog.y_spring, 24.0f);
+  astra_spring_init(&astra_dialog.btn_spring, ASTRA_MOTION_SNAPPY, (float)astra_dialog.choice, 100.0f);
+}
+
+bool astra_dialog_is_open(void)
+{
+  return astra_dialog.open;
+}
+
+void astra_dialog_input(astra_dialog_act_t act)
+{
+  if (!astra_dialog.open) return;
+  if (act == ASTRA_DIALOG_PREV || act == ASTRA_DIALOG_NEXT)
+  {
+    astra_dialog.choice ^= 1;
+    astra_spring_set(&astra_dialog.btn_spring, (float)astra_dialog.choice);
+    return;
+  }
+  const int result = (act == ASTRA_DIALOG_ENTER) ? astra_dialog.choice : -1;
+  astra_dialog_cb_t cb = astra_dialog.cb;
+  astra_dialog.open = false;
+  astra_dialog.closing = true;
+  astra_dialog.cb = NULL;
+  astra_spring_set(&astra_dialog.y_spring, (float)(OLED_HEIGHT + 24));
+  if (cb != NULL) cb(result);
 }
 
 astra_switch_item_t *astra_to_switch_item(astra_list_item_t *_astra_list_item)
@@ -371,7 +415,7 @@ void astra_selector_go_next_item(void)
         if (*_slider->value == _slider->value_max)
         {
           astra_slider_hit_limit = true;
-          astra_camera.x_camera = 3.5f;
+          astra_spring_kick(&astra_selector.x_wobble, 180.0f);
           return;
         }
       }
@@ -419,7 +463,7 @@ void astra_selector_go_prev_item(void)
         if (*_slider->value == _slider->value_min)
         {
           astra_slider_hit_limit = true;
-          astra_camera.x_camera = -3.5f;
+          astra_spring_kick(&astra_selector.x_wobble, -180.0f);
           return;
         }
       }
