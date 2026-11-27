@@ -129,6 +129,11 @@ typedef enum
   slider_icon,
   flag_icon,
   power_icon,
+  wave_icon,
+  note_icon,
+  bulb_icon,
+  chip_icon,
+  gear_icon,
 } astra_list_item_icon_t;
 
 typedef struct astra_list_item_t

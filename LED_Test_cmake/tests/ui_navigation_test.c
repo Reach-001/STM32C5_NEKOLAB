@@ -342,11 +342,15 @@ int main(void)
   assert(astra_is_in_user_item());
   assert(count_non_bg_pixels() > 500U);
 
-  /* Trigger manual ADC sample inside user_item -> Info Bar */
-  ui_input(UI_ENTER);
-  assert(adc_read_calls == 1U);
-  assert(astra_info_bar.is_running);
-  assert(strstr(astra_info_bar.content, "1650 mV") != NULL);
+  /* Toggle ADC HOLD freeze-frame and AUTO scale inside user_item */
+  ui_input(UI_ENTER); /* LIVE -> HOLD */
+  assert(adc_hold && astra_info_bar.is_running);
+  assert(strstr(astra_info_bar.content, "HOLD") != NULL);
+  ui_input(UI_NEXT);  /* 0-3.3V -> AUTO zoom */
+  assert(adc_auto_scale && strstr(astra_info_bar.content, "AUTO") != NULL);
+  advance(200);
+  ui_input(UI_ENTER); /* HOLD -> LIVE (triggers fresh ADC read) */
+  assert(!adc_hold && adc_read_calls == 1U);
   advance(200);
 
   /* Exit ADC user_item via curtain */
@@ -378,7 +382,7 @@ int main(void)
   assert(sample.pwm_freq_hz == 2000U);
   ui_input(UI_ENTER); /* confirm */
   assert(!astra_is_editing_slider() && sample.pwm_freq_hz == 2000U);
-  assert(astra_pop_up.is_running);
+  assert(astra_info_bar.is_running);
 
   /* PWM Duty slider: test slow step=1 AND fast encoder acceleration, plus USER cancel */
   ui_input(UI_NEXT);
@@ -402,24 +406,21 @@ int main(void)
   assert(sample.pwm_duty == 49U);
   ui_input(UI_ENTER);
   assert(!astra_is_editing_slider() && sample.pwm_duty == 49U);
-  assert(astra_pop_up.is_running && strstr(astra_pop_up.content, "49%") != NULL);
+  assert(astra_info_bar.is_running && strstr(astra_info_bar.content, "49%") != NULL);
   advance(400);
-  assert(astra_pop_up.arrived);
+  assert(astra_info_bar.arrived);
   advance(1800);
-  assert(!astra_pop_up.is_running);
+  assert(!astra_info_bar.is_running);
   ui_input(UI_BACK); /* Exit PWM window back to Peripherals */
   advance(300);
 
-  /* Enter Buzzer window: Tone (-> Do-Si / Custom Hz) / Volume / Play Beep */
+  /* Enter flattened Buzzer window: Piano (Do-Si) / Custom Hz / Volume / Boot SFX / Play Beep / Key Sound */
   ui_input(UI_NEXT);
   assert(strcmp(astra_selector.selected_item->content, "Buzzer") == 0);
   ui_input(UI_ENTER);
   advance(300);
-  assert(strcmp(astra_selector.selected_item->content, "Tone") == 0);
-  ui_input(UI_ENTER); /* Enter Tone submenu */
-  advance(300);
-  assert(strcmp(astra_selector.selected_item->content, "Do - Si") == 0);
-  ui_input(UI_ENTER); /* Enter interactive 7-key Piano Easter Egg! */
+  assert(strcmp(astra_selector.selected_item->content, "Piano (Do-Si)") == 0);
+  ui_input(UI_ENTER); /* Enter interactive 7-key Piano Easter Egg directly! */
   advance(900);
   assert(astra_is_in_user_item());
   ui_input(UI_NEXT);  /* Do -> Re (strikes key + spawns musical note!) */
@@ -442,9 +443,6 @@ int main(void)
   ui_input(UI_ENTER); /* confirm */
   assert(sample.buzzer_tone == DEVICE_BUZZER_TONE_CUSTOM && device_buzzer_frequency_hz() == 4201U);
 
-  ui_input(UI_BACK);  /* Exit Tone submenu back to Buzzer */
-  advance(300);
-  assert(strcmp(astra_selector.selected_item->content, "Tone") == 0);
   ui_input(UI_NEXT);  /* Volume */
   ui_input(UI_NEXT);  /* Boot SFX */
   assert(strcmp(astra_selector.selected_item->content, "Boot SFX") == 0);
@@ -463,7 +461,7 @@ int main(void)
   ui_input(UI_NEXT);  /* Play Beep */
   const unsigned beeps_before = beep_calls;
   ui_input(UI_ENTER);
-  assert(beep_calls == beeps_before + 1U && astra_pop_up.is_running);
+  assert(beep_calls == beeps_before + 1U && astra_info_bar.is_running);
   ui_input(UI_NEXT);  /* Key Sound */
   assert(strcmp(astra_selector.selected_item->content, "Key Sound") == 0);
   ui_input(UI_ENTER); /* toggle OFF */
@@ -630,9 +628,13 @@ int main(void)
   ui_input(UI_BACK);
   advance(300);
 
-  /* 6. System Info (2-page SYSTEM <-> TASK TOP) & Modal Confirm Dialog */
+  /* 6. System & Settings submenu (System Info / Auto Standby / Language) & Modal Confirm Dialog */
   select_root_index(4U);
-  ui_input(UI_ENTER);
+  assert(strcmp(astra_selector.selected_item->content, "System") == 0);
+  ui_input(UI_ENTER); /* Enter System submenu */
+  advance(300);
+  assert(strcmp(astra_selector.selected_item->content, "System Info") == 0);
+  ui_input(UI_ENTER); /* Enter System Info user_item */
   advance(900);
   assert(astra_is_in_user_item() && sys_page == 0U);
   ui_input(UI_ENTER); /* Opens modal Factory Reset dialog (default = Cancel) */
@@ -649,8 +651,10 @@ int main(void)
   assert(sys_page == 1U);
   ui_input(UI_ENTER); /* Clear Top stats */
   assert(sched_reset_calls == 1U && astra_info_bar.is_running);
-  ui_input(UI_BACK);
+  ui_input(UI_BACK);  /* Exit System Info back to System submenu */
   advance(900);
+  ui_input(UI_BACK);  /* Back to Root */
+  advance(300);
 
   /* Back at root -> Standby Dashboard (in_astra == false) + verify odometer rolling on uptime & ADC */
   ui_input(UI_BACK);
@@ -665,8 +669,8 @@ int main(void)
   advance(400);
   assert(!roll_stby_uptime.active && !roll_stby_adc_mv.active);
 
-  /* Press Dial on Standby -> ad_astra() re-enters Astra UI Lite! */
-  ui_input(UI_ENTER);
+  /* Any interaction (e.g. turning dial) on Manual Standby wakes back to Astra UI Lite! */
+  ui_input(UI_NEXT);
   assert(in_astra);
   assert(astra_info_bar.is_running);
   advance(500);

@@ -503,6 +503,8 @@ static uint16_t adc_history[ADC_HISTORY_LEN];
 static unsigned adc_hist_head;
 static unsigned adc_hist_count;
 static uint32_t adc_last_recorded_at;
+static bool adc_hold;
+static bool adc_auto_scale;
 
 static unsigned display_test_mode;
 static uint32_t input_cnt_next;
@@ -675,11 +677,11 @@ static void cb_pwm_toggle(void)
   if (device_execute(ui_pwm_on ? DEVICE_PWM_ON : DEVICE_PWM_OFF))
   {
     (void)device_save_settings();
-    astra_push_info_bar(ui_pwm_on ? "PWM: ON" : "PWM: OFF", 1000);
+    astra_push_info_bar(ui_pwm_on ? TR("PWM 已开启", "PWM: ON") : TR("PWM 已关闭", "PWM: OFF"), 950);
   }
   else
   {
-    astra_push_pop_up("PWM Unavailable", 1200);
+    astra_push_pop_up(TR("PWM 不可用", "PWM Unavailable"), 1200);
   }
   ui_pwm_on = device_state()->pwm_on;
 }
@@ -707,10 +709,10 @@ static void cb_pwm_freq_confirm(void)
   cb_pwm_freq_change();
   (void)device_save_settings();
   char freq_str[16];
-  char msg[32];
+  char msg[36];
   fmt_pwm_freq(ui_pwm_freq_idx, freq_str, sizeof(freq_str));
-  snprintf(msg, sizeof(msg), "PWM Hz: %s", freq_str);
-  astra_push_pop_up(msg, 1100);
+  snprintf(msg, sizeof(msg), "%s %s", TR("PWM 频率", "PWM Hz:"), freq_str);
+  astra_push_info_bar(msg, 1000);
 }
 
 static void cb_pwm_duty_sync(void)
@@ -734,30 +736,30 @@ static void cb_pwm_duty_confirm(void)
 {
   (void)device_set_pwm_duty((uint8_t)ui_pwm_duty);
   (void)device_save_settings();
-  char msg[32];
-  snprintf(msg, sizeof(msg), "PWM Duty: %d%%", (int)ui_pwm_duty);
-  astra_push_pop_up(msg, 1100);
+  char msg[36];
+  snprintf(msg, sizeof(msg), "%s %d%%", TR("PWM 占空比", "PWM Duty:"), (int)ui_pwm_duty);
+  astra_push_info_bar(msg, 1000);
 }
 
 static void cb_beep_play(void)
 {
   const device_state_t *s = device_state();
   const uint16_t hz = device_buzzer_frequency_hz();
-  char msg[36];
+  char msg[40];
   if (device_execute(DEVICE_BEEP))
   {
     if (s->buzzer_tone == DEVICE_BUZZER_TONE_NOTE)
-      snprintf(msg, sizeof(msg), "Beep %s %uHz", device_buzzer_notes[s->buzzer_note].name, (unsigned)hz);
+      snprintf(msg, sizeof(msg), "%s %s %uHz", TR("试听", "Beep"), device_buzzer_notes[s->buzzer_note].name, (unsigned)hz);
     else if (s->buzzer_tone == DEVICE_BUZZER_TONE_CUSTOM)
-      snprintf(msg, sizeof(msg), "Beep %uHz", (unsigned)hz);
+      snprintf(msg, sizeof(msg), "%s %uHz", TR("试听", "Beep"), (unsigned)hz);
     else
-      snprintf(msg, sizeof(msg), "Beep %s %uHz", device_buzzer_tones[s->buzzer_tone].name, (unsigned)hz);
+      snprintf(msg, sizeof(msg), "%s %s %uHz", TR("试听", "Beep"), device_buzzer_tones[s->buzzer_tone].name, (unsigned)hz);
+    astra_push_info_bar(msg, 950);
   }
   else
   {
-    snprintf(msg, sizeof(msg), "Buzzer Unavailable");
+    astra_push_pop_up(TR("蜂鸣器不可用", "Buzzer Unavailable"), 1100);
   }
-  astra_push_pop_up(msg, 1000);
 }
 
 static void cb_buzzer_hz_sync(void)
@@ -785,9 +787,9 @@ static void cb_buzzer_hz_confirm(void)
   cb_buzzer_hz_change();
   (void)device_save_settings();
   (void)device_execute(DEVICE_BEEP);
-  char msg[32];
-  snprintf(msg, sizeof(msg), "Buzzer: %dHz", (int)ui_buzzer_custom_hz);
-  astra_push_pop_up(msg, 1100);
+  char msg[36];
+  snprintf(msg, sizeof(msg), "%s %dHz", TR("蜂鸣频率", "Buzzer:"), (int)ui_buzzer_custom_hz);
+  astra_push_info_bar(msg, 1000);
 }
 
 static void cb_buzzer_vol_sync(void)
@@ -811,9 +813,9 @@ static void cb_buzzer_vol_confirm(void)
 {
   (void)device_set_buzzer_volume((uint8_t)ui_buzzer_volume);
   (void)device_save_settings();
-  char msg[32];
-  snprintf(msg, sizeof(msg), "Volume: %d%%", (int)ui_buzzer_volume);
-  astra_push_pop_up(msg, 1100);
+  char msg[36];
+  snprintf(msg, sizeof(msg), "%s %d%%", TR("音量", "Volume:"), (int)ui_buzzer_volume);
+  astra_push_info_bar(msg, 1000);
 }
 
 static void cb_boot_sound_sync(void)
@@ -846,9 +848,9 @@ static void cb_boot_sound_confirm(void)
   {
     (void)device_set_boot_sound((unsigned)ui_boot_sound);
     (void)device_save_settings();
-    char msg[28];
-    snprintf(msg, sizeof(msg), "Boot: %s", device_boot_sound_name((unsigned)ui_boot_sound));
-    astra_push_pop_up(msg, 1100);
+    char msg[36];
+    snprintf(msg, sizeof(msg), "%s %s", TR("开机音效", "Boot:"), tr_boot_name((unsigned)ui_boot_sound));
+    astra_push_info_bar(msg, 1000);
   }
 }
 
@@ -862,7 +864,7 @@ static void cb_key_sound_toggle(void)
   if (device_set_key_sound(ui_key_sound))
   {
     (void)device_save_settings();
-    astra_push_info_bar(ui_key_sound ? "Key Sound: ON" : "Key Sound: OFF", 1000);
+    astra_push_info_bar(ui_key_sound ? TR("按键音 已开启", "Key Sound: ON") : TR("按键音 已关闭", "Key Sound: OFF"), 950);
   }
   ui_key_sound = device_state()->key_sound;
 }
@@ -889,9 +891,9 @@ static void cb_rgb_color_confirm(void)
 {
   cb_rgb_color_change();
   (void)device_save_settings();
-  char msg[28];
-  snprintf(msg, sizeof(msg), "RGB: %s", device_rgb_name(device_state()->rgb_index));
-  astra_push_pop_up(msg, 1100);
+  char msg[32];
+  snprintf(msg, sizeof(msg), "RGB %s", tr_rgb_name(device_state()->rgb_index));
+  astra_push_info_bar(msg, 1000);
 }
 
 static void cb_rgb_bright_sync(void)
@@ -915,9 +917,9 @@ static void cb_rgb_bright_confirm(void)
 {
   (void)device_set_rgb_brightness((uint8_t)ui_rgb_brightness);
   (void)device_save_settings();
-  char msg[32];
-  snprintf(msg, sizeof(msg), "RGB Bright: %d%%", (int)ui_rgb_brightness);
-  astra_push_pop_up(msg, 1100);
+  char msg[36];
+  snprintf(msg, sizeof(msg), "%s %d%%", TR("RGB 亮度", "RGB Bright:"), (int)ui_rgb_brightness);
+  astra_push_info_bar(msg, 1000);
 }
 
 /* ---------- UART Callbacks (Ports 0=USART1, 2=UART4, 3=UART5) ---------- */
@@ -932,16 +934,16 @@ static void uart_sync_port(unsigned p)
 
 static void uart_enable_port(unsigned p)
 {
-  char msg[32];
+  char msg[36];
   if (uart_debug_enable(p, ui_uart_en[p]))
   {
     (void)device_save_settings();
-    snprintf(msg, sizeof(msg), "%s: %s", uart_ports[p].name, ui_uart_en[p] ? "ON" : "OFF");
-    astra_push_info_bar(msg, 1000);
+    snprintf(msg, sizeof(msg), "%s %s", uart_ports[p].name, ui_uart_en[p] ? TR("已开启", "ON") : TR("已关闭", "OFF"));
+    astra_push_info_bar(msg, 950);
   }
   else
   {
-    snprintf(msg, sizeof(msg), "%s Busy", uart_ports[p].name);
+    snprintf(msg, sizeof(msg), "%s %s", uart_ports[p].name, TR("正忙", "Busy"));
     astra_push_pop_up(msg, 1100);
   }
   refresh_dynamic_badges();
@@ -957,11 +959,11 @@ static void uart_apply_baud(unsigned p)
   {
     (void)device_save_settings();
     snprintf(msg, sizeof(msg), "%s %lu", uart_ports[p].name, (unsigned long)uart_bauds[idx]);
-    astra_push_pop_up(msg, 1100);
+    astra_push_info_bar(msg, 1000);
   }
   else
   {
-    snprintf(msg, sizeof(msg), "%s Busy", uart_ports[p].name);
+    snprintf(msg, sizeof(msg), "%s %s", uart_ports[p].name, TR("正忙", "Busy"));
     astra_push_pop_up(msg, 1100);
   }
   uart_sync_port(p);
@@ -977,11 +979,11 @@ static void uart_apply_format(unsigned p)
   {
     (void)device_save_settings();
     snprintf(msg, sizeof(msg), "%s %s", uart_ports[p].name, uart_formats[idx]);
-    astra_push_pop_up(msg, 1100);
+    astra_push_info_bar(msg, 1000);
   }
   else
   {
-    snprintf(msg, sizeof(msg), "%s Busy", uart_ports[p].name);
+    snprintf(msg, sizeof(msg), "%s %s", uart_ports[p].name, TR("正忙", "Busy"));
     astra_push_pop_up(msg, 1100);
   }
   uart_sync_port(p);
@@ -992,13 +994,13 @@ static void uart_send_test(unsigned p)
   char msg[36];
   if (uart_debug_test_tx(p))
   {
-    snprintf(msg, sizeof(msg), "%s TX Sent!", uart_ports[p].name);
-    astra_push_pop_up(msg, 1100);
+    snprintf(msg, sizeof(msg), "%s %s", uart_ports[p].name, TR("已发送测试帧", "TX Sent!"));
+    astra_push_info_bar(msg, 950);
   }
   else
   {
-    snprintf(msg, sizeof(msg), "%s Off or Busy", uart_ports[p].name);
-    astra_push_pop_up(msg, 1200);
+    snprintf(msg, sizeof(msg), "%s %s", uart_ports[p].name, TR("未开启或忙", "Off or Busy"));
+    astra_push_pop_up(msg, 1100);
   }
 }
 
@@ -1102,8 +1104,8 @@ static void cb_auto_standby_confirm(void)
     (void)device_set_auto_standby((unsigned)ui_auto_standby);
     (void)device_save_settings();
     char msg[32];
-    snprintf(msg, sizeof(msg), "%s: %s", TR("待机", "Standby"), tr_standby_name((unsigned)ui_auto_standby));
-    astra_push_pop_up(msg, 1100);
+    snprintf(msg, sizeof(msg), "%s %s", TR("自动待机", "Standby:"), tr_standby_name((unsigned)ui_auto_standby));
+    astra_push_info_bar(msg, 1000);
   }
 }
 
@@ -1119,7 +1121,7 @@ static void cb_lang_confirm(void)
     (void)device_set_language((unsigned)ui_language);
     (void)device_save_settings();
     sync_ui_language();
-    astra_push_pop_up(TR("已切换中文", "Language: EN"), 1100);
+    astra_push_info_bar(TR("语言: 中文", "Language: EN"), 1000);
   }
 }
 
@@ -1127,6 +1129,7 @@ static void cb_lang_confirm(void)
 
 static void adc_record_sample(void)
 {
+  if (adc_hold) return;
   const device_state_t *s = device_state();
   if (!s->adc_valid || s->adc_sample_at == adc_last_recorded_at) return;
   adc_last_recorded_at = s->adc_sample_at;
@@ -1135,29 +1138,43 @@ static void adc_record_sample(void)
   if (adc_hist_count < ADC_HISTORY_LEN) ++adc_hist_count;
 }
 
+static void fmt_scope_tick(uint32_t mv, uint32_t span_mv, char *buf, size_t size)
+{
+  if (span_mv <= 400U)
+  {
+    snprintf(buf, size, "%lu", (unsigned long)mv);
+  }
+  else if (mv == 0U)
+  {
+    snprintf(buf, size, "0V");
+  }
+  else
+  {
+    const uint32_t tenths = (mv + 50U) / 100U;
+    snprintf(buf, size, "%lu.%luV", (unsigned long)(tenths / 10U), (unsigned long)(tenths % 10U));
+  }
+}
+
 static void user_adc_input(ui_event_t event)
 {
   if (event == UI_NEXT || event == UI_PREVIOUS)
   {
-    adc_hist_head = 0U;
-    adc_hist_count = 0U;
-    adc_last_recorded_at = 0U;
-    adc_record_sample();
-    astra_push_info_bar(TR("波形已清零", "Trend Cleared"), 800);
+    adc_auto_scale = !adc_auto_scale;
+    astra_push_info_bar(adc_auto_scale ? TR("量程: AUTO 自动缩放", "Scale: AUTO")
+                                       : TR("量程: 0-3.3V 全量程", "Scale: 0-3.3V"), 900);
     return;
   }
   if (event == UI_ENTER)
   {
-    if (device_execute(DEVICE_ADC_READ))
+    adc_hold = !adc_hold;
+    if (!adc_hold)
     {
-      adc_record_sample();
-      char msg[28];
-      snprintf(msg, sizeof(msg), "ADC: %u mV", (unsigned)device_state()->adc_mv);
-      astra_push_info_bar(msg, 1000);
+      if (device_execute(DEVICE_ADC_READ)) adc_record_sample();
+      astra_push_info_bar(TR("ADC 实时采样 (LIVE)", "ADC LIVE"), 850);
     }
     else
     {
-      astra_push_pop_up(TR("ADC采样失败", "ADC Read Failed"), 1100);
+      astra_push_info_bar(TR("ADC 波形冻屏 (HOLD)", "ADC HOLD"), 950);
     }
   }
 }
@@ -1165,6 +1182,8 @@ static void user_adc_input(ui_event_t event)
 static void user_adc_init(void)
 {
   active_user_input = user_adc_input;
+  adc_hold = false;
+  adc_auto_scale = false;
   memset(&roll_adc_mv, 0, sizeof(roll_adc_mv));
   memset(&roll_adc_range, 0, sizeof(roll_adc_range));
   adc_shown_valid = false;
@@ -1180,18 +1199,18 @@ static void user_adc_loop(void)
   char range_buf[20] = "--";
   int32_t range_key = 0;
 
-  /* Top instrument header: left "ADC PA2", right bold odometer voltage with mV unit */
-  astra_driver_set_accent(0, 0, 120, HEADER_LINE + 1, ASTRA_TONE_BLUE);
-  astra_driver_set_accent(120, 0, LCD_WIDTH - 120, HEADER_LINE + 1, ASTRA_TONE_MINT);
+  /* Top instrument header: left "ADC PA2" (BLUE) or "ADC HOLD" (AMBER), right bold odometer mV */
+  astra_driver_set_accent(0, 0, 120, HEADER_LINE + 1, adc_hold ? ASTRA_TONE_AMBER : ASTRA_TONE_BLUE);
+  astra_driver_set_accent(120, 0, LCD_WIDTH - 120, HEADER_LINE + 1, adc_hold ? ASTRA_TONE_AMBER : ASTRA_TONE_MINT);
   oled_set_draw_color(1);
   astra_set_font(ASTRA_FONT_TITLE);
-  oled_draw_str(MARGIN, 18, "ADC PA2");
+  oled_draw_str(MARGIN, 18, adc_hold ? "ADC HOLD" : "ADC PA2");
 
   if (s->adc_valid)
   {
-    if (!adc_shown_valid || !roll_adc_mv.active
+    if (!adc_hold && (!adc_shown_valid || !roll_adc_mv.active
         || (int32_t)s->adc_mv - (int32_t)adc_shown_mv >= 10
-        || (int32_t)adc_shown_mv - (int32_t)s->adc_mv >= 10)
+        || (int32_t)adc_shown_mv - (int32_t)s->adc_mv >= 10))
     {
       adc_shown_mv = s->adc_mv;
       adc_shown_valid = true;
@@ -1209,20 +1228,51 @@ static void user_adc_loop(void)
 
   if (s->adc_valid)
   {
-    /* Left Y-axis voltage scale labels (cols 0..4 = x 0..39, SLATE) */
-    astra_driver_set_accent(0, 26, 40, 88, ASTRA_TONE_SLATE);
+    /* Compute history min/max first so AUTO zoom can scale Y-axis dynamically */
+    uint16_t lo = (uint16_t)vref_mv, hi = 0U;
+    const unsigned start_idx = (adc_hist_count < ADC_HISTORY_LEN) ? 0U : adc_hist_head;
+    for (unsigned i = 0; i < adc_hist_count; ++i)
+    {
+      const uint16_t mv = adc_history[(start_idx + i) % ADC_HISTORY_LEN];
+      if (mv < lo) lo = mv;
+      if (mv > hi) hi = mv;
+    }
+
+    uint32_t y_min = 0U;
+    uint32_t y_max = vref_mv;
+    if (adc_auto_scale && adc_hist_count > 0U)
+    {
+      const uint32_t mid = ((uint32_t)lo + (uint32_t)hi) / 2U;
+      uint32_t half = ((uint32_t)(hi - lo) * 3U) / 4U + 40U;
+      if (half < 100U) half = 100U;
+      y_min = (mid > half) ? (mid - half) : 0U;
+      y_max = (mid + half < vref_mv) ? (mid + half) : vref_mv;
+      if (y_max <= y_min + 100U)
+      {
+        if (y_min >= 100U) y_min -= 100U;
+        else y_max = y_min + 200U;
+      }
+    }
+    const uint32_t y_span = (y_max > y_min) ? (y_max - y_min) : 1U;
+
+    /* Left Y-axis scale ticks (cols 0..4 = x 0..39, SLATE) */
+    char t_top[16], t_mid[16], t_bot[16];
+    fmt_scope_tick(y_max, y_span, t_top, sizeof(t_top));
+    fmt_scope_tick(y_min + y_span / 2U, y_span, t_mid, sizeof(t_mid));
+    fmt_scope_tick(y_min, y_span, t_bot, sizeof(t_bot));
+    astra_driver_set_accent(0, 26, 40, 88, adc_auto_scale ? ASTRA_TONE_BLUE : ASTRA_TONE_SLATE);
     astra_set_font(ASTRA_FONT_BODY);
     oled_set_draw_color(1);
-    draw_right_str(37, 40, "3.3V");
-    draw_right_str(37, 75, "1.6V");
-    draw_right_str(37, 111, "0V");
+    draw_right_str(37, 40, t_top);
+    draw_right_str(37, 75, t_mid);
+    draw_right_str(37, 111, t_bot);
 
-    /* Full-height 64-point oscilloscope curve chart (cols 5..28 = x 40..231, MINT) */
+    /* Full-height 64-point oscilloscope curve chart (cols 5..28 = x 40..231) */
     const int16_t gx = 40;
     const int16_t gy = 29;
     const int16_t gw = 192;
     const int16_t gh = 83;
-    astra_driver_set_accent(gx, gy, gw, gh, ASTRA_TONE_MINT);
+    astra_driver_set_accent(gx, gy, gw, gh, adc_hold ? ASTRA_TONE_AMBER : ASTRA_TONE_MINT);
     oled_draw_R_frame(gx, gy, gw, gh, 2);
 
     /* Subtle oscilloscope graticule (25%, 50%, 75% horizontal + vertical ticks) */
@@ -1237,17 +1287,14 @@ static void user_adc_loop(void)
 
     if (adc_hist_count > 0U)
     {
-      uint16_t lo = 3600U, hi = 0U;
-      const unsigned start_idx = (adc_hist_count < ADC_HISTORY_LEN) ? 0U : adc_hist_head;
       int16_t prev_x = 0;
       int16_t prev_y = 0;
       for (unsigned i = 0; i < adc_hist_count; ++i)
       {
-        const uint16_t mv = adc_history[(start_idx + i) % ADC_HISTORY_LEN];
-        if (mv < lo) lo = mv;
-        if (mv > hi) hi = mv;
+        const uint32_t mv = adc_history[(start_idx + i) % ADC_HISTORY_LEN];
+        const uint32_t clamped = (mv < y_min) ? y_min : ((mv > y_max) ? y_max : mv);
         const int16_t px = (int16_t)(gx + 3 + (int16_t)(i * (unsigned)(gw - 6) / (ADC_HISTORY_LEN - 1U)));
-        int16_t py = (int16_t)(gy + gh - 3 - (int16_t)((uint32_t)mv * (unsigned)(gh - 6) / vref_mv));
+        int16_t py = (int16_t)(gy + gh - 3 - (int16_t)((clamped - y_min) * (uint32_t)(gh - 6) / y_span));
         if (py < gy + 3) py = (int16_t)(gy + 3);
         if (py > gy + gh - 4) py = (int16_t)(gy + gh - 4);
         if (i > 0U)
@@ -1267,18 +1314,22 @@ static void user_adc_loop(void)
   }
   else
   {
-    draw_status_row(70, TR("ADC状态", "ADC Status"), TR("不可用", "Unavailable"), ASTRA_TONE_AMBER);
+    draw_status_row(70, TR("ADC 状态", "ADC Status"), TR("不可用", "Unavailable"), ASTRA_TONE_AMBER);
   }
 
-  /* Footer: left rolling min-max mV range, right clear hint */
-  astra_driver_set_accent(0, FOOTER_LINE, LCD_WIDTH, LCD_HEIGHT - FOOTER_LINE, ASTRA_TONE_SLATE);
+  /* Footer: left rolling min-max mV range, right live scale + HOLD/LIVE indicator */
+  astra_driver_set_accent(0, FOOTER_LINE, 152, LCD_HEIGHT - FOOTER_LINE, ASTRA_TONE_SLATE);
+  astra_driver_set_accent(152, FOOTER_LINE, LCD_WIDTH - 152, LCD_HEIGHT - FOOTER_LINE,
+                          adc_hold ? ASTRA_TONE_AMBER : (adc_auto_scale ? ASTRA_TONE_BLUE : ASTRA_TONE_SLATE));
   oled_set_draw_color(1);
   astra_set_font(ASTRA_FONT_BODY);
   oled_draw_H_line(MARGIN, FOOTER_LINE, LCD_WIDTH - 2 * MARGIN);
   (void)astra_roll_step(&roll_adc_range, range_buf, range_key);
-  astra_roll_draw_left(&roll_adc_range, MARGIN, 131, 0, FOOTER_LINE + 1, 152, LCD_HEIGHT);
+  astra_roll_draw_left(&roll_adc_range, MARGIN, 131, 0, FOOTER_LINE + 1, 148, LCD_HEIGHT);
   u8g2_SetMaxClipWindow(&astra_u8g2);
-  draw_right_str(LCD_WIDTH - MARGIN, 131, TR("旋转:清零", "Turn:Clr"));
+  char mode_tag[16];
+  snprintf(mode_tag, sizeof(mode_tag), "%s %s", adc_auto_scale ? "AUTO" : "3.3V", adc_hold ? "HOLD" : "LIVE");
+  draw_right_str(LCD_WIDTH - MARGIN, 131, mode_tag);
 }
 
 static void user_clear_input(void)
@@ -1627,7 +1678,7 @@ static void user_display_loop(void)
       for (int16_t y = (int16_t)(top + 16); y < top + height; y += 16) oled_draw_H_line(0, y, LCD_WIDTH);
       break;
   }
-  draw_page_footer("Turn:Mode", "USER:Back");
+  draw_page_footer(TR("旋转:切图", "Turn:Mode"), TR("返回", "USER:Back"));
 }
 
 /* Full-Screen & Interlaced FPS Benchmark User Pages */
@@ -1714,14 +1765,14 @@ static void user_input_demo_init(void)
 static void user_input_demo_loop(void)
 {
   char val[16];
-  draw_page_header_ex("INPUT DEMO", "TEST", ASTRA_TONE_AMBER);
+  draw_page_header_ex(TR("输入测试", "INPUT DEMO"), "TEST", ASTRA_TONE_AMBER);
   snprintf(val, sizeof(val), "%lu", (unsigned long)input_cnt_next);
-  draw_status_row_roll(50, "Next", &roll_in_next, val, (int32_t)input_cnt_next, ASTRA_TONE_BLUE);
+  draw_status_row_roll(50, TR("顺时针", "Next"), &roll_in_next, val, (int32_t)input_cnt_next, ASTRA_TONE_BLUE);
   snprintf(val, sizeof(val), "%lu", (unsigned long)input_cnt_prev);
-  draw_status_row_roll(74, "Previous", &roll_in_prev, val, (int32_t)input_cnt_prev, ASTRA_TONE_AMBER);
+  draw_status_row_roll(74, TR("逆时针", "Previous"), &roll_in_prev, val, (int32_t)input_cnt_prev, ASTRA_TONE_AMBER);
   snprintf(val, sizeof(val), "%lu", (unsigned long)input_cnt_press);
-  draw_status_row_roll(98, "Presses", &roll_in_press, val, (int32_t)input_cnt_press, ASTRA_TONE_MINT);
-  draw_page_footer("Dial:PopUp", "USER:Back");
+  draw_status_row_roll(98, TR("按下", "Presses"), &roll_in_press, val, (int32_t)input_cnt_press, ASTRA_TONE_MINT);
+  draw_page_footer(TR("按下:弹窗", "Dial:PopUp"), TR("返回", "USER:Back"));
 }
 
 /* External SPI2 NOR Flash User Page */
@@ -2074,7 +2125,7 @@ static void draw_standby_dashboard(void)
 
   char mhz[12];
   snprintf(mhz, sizeof(mhz), "%luMHz", (unsigned long)(SystemCoreClock / 1000000U));
-  draw_page_footer(auto_standby_active ? TR("任意:唤醒", "Any:Wake") : TR("按下:菜单", "Dial:Menu"), mhz);
+  draw_page_footer(auto_standby_active ? TR("任意键:唤醒", "Any:Wake") : TR("任意键:菜单", "Any:Menu"), mhz);
 }
 
 /* ---------- Menu Tree Construction ---------- */
@@ -2128,20 +2179,20 @@ static void build_menu_tree(void)
   astra_list_item_t *root = astra_get_root_list();
 
   /* 1. Peripherals (one dedicated operation window per peripheral) */
-  astra_list_item_t *periph = astra_new_list_item("Peripherals", switch_icon);
+  astra_list_item_t *periph = astra_new_list_item("Peripherals", wave_icon);
   astra_item_set_tone(periph, ASTRA_TONE_MINT);
   reg_label(periph, "外设控制", "Peripherals");
   astra_push_item_to_list(root, periph);
   {
-    /* ADC window */
-    astra_list_item_t *adc = astra_new_user_item("ADC PA2", user_adc_init, user_adc_loop, user_clear_input, user_icon);
+    /* ADC oscilloscope window */
+    astra_list_item_t *adc = astra_new_user_item("ADC PA2", user_adc_init, user_adc_loop, user_clear_input, wave_icon);
     astra_item_set_tone(adc, ASTRA_TONE_MINT);
     astra_item_set_badge(adc, badge_adc);
-    reg_label(adc, "ADC 采样", "ADC PA2");
+    reg_label(adc, "ADC 示波", "ADC PA2");
     astra_push_item_to_list(periph, adc);
 
     /* PWM single window: PWM Output / PWM Hz / PWM Duty */
-    astra_list_item_t *pwm = astra_new_list_item("PWM", slider_icon);
+    astra_list_item_t *pwm = astra_new_list_item("PWM", wave_icon);
     astra_item_set_tone(pwm, ASTRA_TONE_MINT);
     astra_item_set_badge(pwm, badge_pwm);
     reg_label(pwm, "PWM 输出", "PWM");
@@ -2149,7 +2200,7 @@ static void build_menu_tree(void)
     {
       astra_list_item_t *pwm_sw = astra_new_switch_item("PWM Output", &ui_pwm_on, cb_pwm_sync, cb_pwm_toggle, power_icon);
       astra_item_set_tone(pwm_sw, ASTRA_TONE_MINT);
-      reg_label(pwm_sw, "输出开关", "PWM Output");
+      reg_label(pwm_sw, "PWM 开关", "PWM Output");
       astra_push_item_to_list(pwm, pwm_sw);
 
       astra_list_item_t *pwm_hz = astra_new_slider_item("PWM Hz", &ui_pwm_freq_idx, 1, 0, PWM_FREQ_COUNT - 1,
@@ -2169,43 +2220,36 @@ static void build_menu_tree(void)
       astra_slider_set_formatter(pwm_duty, fmt_percent);
       astra_slider_set_accel(pwm_duty, true);
       astra_item_set_tone(pwm_duty, ASTRA_TONE_MINT);
-      reg_label(pwm_duty, "占空比", "PWM Duty");
+      reg_label(pwm_duty, "PWM 占空比", "PWM Duty");
       astra_push_item_to_list(pwm, pwm_duty);
     }
 
-    /* Buzzer window: Tone (-> Do-Si / Custom Hz) / Volume / Boot SFX / Play Beep / Key Sound */
-    astra_list_item_t *buzzer = astra_new_list_item("Buzzer", flag_icon);
+    /* Buzzer window (flattened: direct access to Piano / Custom Hz / Volume / Boot SFX / Play Beep / Key Sound) */
+    astra_list_item_t *buzzer = astra_new_list_item("Buzzer", note_icon);
     astra_item_set_tone(buzzer, ASTRA_TONE_MINT);
     astra_item_set_badge(buzzer, badge_tone);
     reg_label(buzzer, "蜂鸣器", "Buzzer");
     astra_push_item_to_list(periph, buzzer);
     {
-      astra_list_item_t *tone = astra_new_list_item("Tone", flag_icon);
-      astra_item_set_tone(tone, ASTRA_TONE_MINT);
-      astra_item_set_badge(tone, badge_tone);
-      reg_label(tone, "音调选择", "Tone");
-      astra_push_item_to_list(buzzer, tone);
-      {
-        astra_list_item_t *note = astra_new_user_item("Do - Si", user_piano_init, user_piano_loop,
-                                                      user_piano_exit, flag_icon);
-        astra_item_set_tone(note, ASTRA_TONE_MINT);
-        astra_item_set_badge(note, badge_note);
-        reg_label(note, "七音阶钢琴", "Do - Si");
-        astra_push_item_to_list(tone, note);
-        item_tone_note = note;
+      astra_list_item_t *note = astra_new_user_item("Piano (Do-Si)", user_piano_init, user_piano_loop,
+                                                    user_piano_exit, note_icon);
+      astra_item_set_tone(note, ASTRA_TONE_MINT);
+      astra_item_set_badge(note, badge_note);
+      reg_label(note, "七阶钢琴", "Piano (Do-Si)");
+      astra_push_item_to_list(buzzer, note);
+      item_tone_note = note;
 
-        astra_list_item_t *hz = astra_new_slider_item("Custom Hz", &ui_buzzer_custom_hz, 1,
-                                                      DEVICE_BUZZER_HZ_MIN, DEVICE_BUZZER_HZ_MAX,
-                                                      cb_buzzer_hz_sync, cb_buzzer_hz_confirm, slider_icon);
-        astra_slider_set_change_callback(hz, cb_buzzer_hz_change);
-        astra_slider_set_cancel_callback(hz, cb_buzzer_hz_cancel);
-        astra_slider_set_formatter(hz, fmt_hz);
-        astra_slider_set_accel(hz, true);
-        astra_item_set_tone(hz, ASTRA_TONE_MINT);
-        reg_label(hz, "自定义频率", "Custom Hz");
-        astra_push_item_to_list(tone, hz);
-        item_tone_custom = hz;
-      }
+      astra_list_item_t *hz = astra_new_slider_item("Custom Hz", &ui_buzzer_custom_hz, 1,
+                                                    DEVICE_BUZZER_HZ_MIN, DEVICE_BUZZER_HZ_MAX,
+                                                    cb_buzzer_hz_sync, cb_buzzer_hz_confirm, slider_icon);
+      astra_slider_set_change_callback(hz, cb_buzzer_hz_change);
+      astra_slider_set_cancel_callback(hz, cb_buzzer_hz_cancel);
+      astra_slider_set_formatter(hz, fmt_hz);
+      astra_slider_set_accel(hz, true);
+      astra_item_set_tone(hz, ASTRA_TONE_MINT);
+      reg_label(hz, "自定义频率", "Custom Hz");
+      astra_push_item_to_list(buzzer, hz);
+      item_tone_custom = hz;
 
       astra_list_item_t *vol = astra_new_slider_item("Volume", &ui_buzzer_volume, 1, 0, 100,
                                                      cb_buzzer_vol_sync, cb_buzzer_vol_confirm, slider_icon);
@@ -2218,7 +2262,7 @@ static void build_menu_tree(void)
       astra_push_item_to_list(buzzer, vol);
 
       astra_list_item_t *boot_sfx = astra_new_slider_item("Boot SFX", &ui_boot_sound, 1, 0, DEVICE_BOOT_SOUND_COUNT - 1,
-                                                          cb_boot_sound_sync, cb_boot_sound_confirm, flag_icon);
+                                                          cb_boot_sound_sync, cb_boot_sound_confirm, note_icon);
       astra_slider_set_change_callback(boot_sfx, cb_boot_sound_change);
       astra_slider_set_cancel_callback(boot_sfx, cb_boot_sound_cancel);
       astra_slider_set_formatter(boot_sfx, fmt_boot_sound);
@@ -2239,7 +2283,7 @@ static void build_menu_tree(void)
     }
 
     /* RGB LED single window: Color / Brightness */
-    astra_list_item_t *rgb = astra_new_list_item("RGB LED", flag_icon);
+    astra_list_item_t *rgb = astra_new_list_item("RGB LED", bulb_icon);
     astra_item_set_tone(rgb, ASTRA_TONE_MINT);
     astra_item_set_badge(rgb, badge_rgb);
     reg_label(rgb, "RGB 彩灯", "RGB LED");
@@ -2247,13 +2291,13 @@ static void build_menu_tree(void)
     item_rgb_menu = rgb;
     {
       astra_list_item_t *col = astra_new_slider_item("Color", &ui_rgb_color, 1, 0, 3,
-                                                     cb_rgb_color_sync, cb_rgb_color_confirm, flag_icon);
+                                                     cb_rgb_color_sync, cb_rgb_color_confirm, bulb_icon);
       astra_slider_set_change_callback(col, cb_rgb_color_change);
       astra_slider_set_cancel_callback(col, cb_rgb_color_cancel);
       astra_slider_set_formatter(col, fmt_rgb_color);
       astra_slider_set_wrap(col, true);
       astra_item_set_tone(col, ASTRA_TONE_MINT);
-      reg_label(col, "颜色", "Color");
+      reg_label(col, "RGB 颜色", "Color");
       astra_push_item_to_list(rgb, col);
       item_rgb_color = col;
 
@@ -2264,15 +2308,15 @@ static void build_menu_tree(void)
       astra_slider_set_formatter(rgb_b, fmt_percent);
       astra_slider_set_accel(rgb_b, true);
       astra_item_set_tone(rgb_b, ASTRA_TONE_MINT);
-      reg_label(rgb_b, "亮度", "Brightness");
+      reg_label(rgb_b, "RGB 亮度", "Brightness");
       astra_push_item_to_list(rgb, rgb_b);
     }
 
     /* External SPI2 NOR Flash (PY25Q128HA 16 MiB) */
-    astra_list_item_t *fl_item = astra_new_user_item("SPI Flash", user_flash_init, user_flash_loop, user_clear_input, user_icon);
+    astra_list_item_t *fl_item = astra_new_user_item("SPI Flash", user_flash_init, user_flash_loop, user_clear_input, chip_icon);
     astra_item_set_tone(fl_item, ASTRA_TONE_MINT);
     astra_item_set_badge(fl_item, badge_flash);
-    reg_label(fl_item, "外置闪存", "SPI Flash");
+    reg_label(fl_item, "SPI 闪存", "SPI Flash");
     astra_push_item_to_list(periph, fl_item);
     item_flash_menu = fl_item;
   }
@@ -2280,7 +2324,7 @@ static void build_menu_tree(void)
   /* 2. UART Ports */
   astra_list_item_t *uarts = astra_new_list_item("UART Ports", list_icon);
   astra_item_set_tone(uarts, ASTRA_TONE_BLUE);
-  reg_label(uarts, "串口调试", "UART Ports");
+  reg_label(uarts, "UART 串口", "UART Ports");
   astra_push_item_to_list(root, uarts);
   {
     add_uart_submenu(uarts, 0, cb_u0_sync, cb_u0_en, cb_u0_baud, cb_u0_fmt, cb_u0_tx, user_u0_init);
@@ -2295,10 +2339,10 @@ static void build_menu_tree(void)
     add_uart_submenu(uarts, 3, cb_u3_sync, cb_u3_en, cb_u3_baud, cb_u3_fmt, cb_u3_tx, user_u3_init);
   }
 
-  /* 3. TFT & Bench */
+  /* 3. TFT & Bench (pure display tests & FPS benchmarks) */
   astra_list_item_t *tft = astra_new_list_item("TFT & Bench", flag_icon);
   astra_item_set_tone(tft, ASTRA_TONE_ROSE);
-  reg_label(tft, "屏幕与设置", "TFT & Bench");
+  reg_label(tft, "TFT 屏幕测试", "TFT & Bench");
   astra_push_item_to_list(root, tft);
   {
     astra_list_item_t *pat = astra_new_button_item("Color Pattern", cb_tft_pattern, flag_icon);
@@ -2311,31 +2355,15 @@ static void build_menu_tree(void)
     reg_label(disp, "屏幕测试", "Display Test");
     astra_push_item_to_list(tft, disp);
 
-    astra_list_item_t *fps = astra_new_user_item("Full FPS", user_fps_init, user_bench_loop, user_bench_exit, user_icon);
+    astra_list_item_t *fps = astra_new_user_item("Full FPS", user_fps_init, user_bench_loop, user_bench_exit, wave_icon);
     astra_item_set_tone(fps, ASTRA_TONE_ROSE);
-    reg_label(fps, "全屏帧率", "Full FPS");
+    reg_label(fps, "全屏 FPS", "Full FPS");
     astra_push_item_to_list(tft, fps);
 
-    astra_list_item_t *flds = astra_new_user_item("Interlaced", user_fields_init, user_bench_loop, user_bench_exit, user_icon);
+    astra_list_item_t *flds = astra_new_user_item("Interlaced", user_fields_init, user_bench_loop, user_bench_exit, wave_icon);
     astra_item_set_tone(flds, ASTRA_TONE_ROSE);
-    reg_label(flds, "隔行帧率", "Interlaced");
+    reg_label(flds, "隔行 FPS", "Interlaced");
     astra_push_item_to_list(tft, flds);
-
-    astra_list_item_t *idle = astra_new_slider_item("Auto Standby", &ui_auto_standby, 1, 0, DEVICE_STANDBY_COUNT - 1,
-                                                    cb_auto_standby_sync, cb_auto_standby_confirm, power_icon);
-    astra_slider_set_formatter(idle, fmt_auto_standby);
-    astra_slider_set_wrap(idle, true);
-    astra_item_set_tone(idle, ASTRA_TONE_ROSE);
-    reg_label(idle, "自动待机", "Auto Standby");
-    astra_push_item_to_list(tft, idle);
-
-    astra_list_item_t *lang = astra_new_slider_item("Language", &ui_language, 1, 0, DEVICE_LANG_COUNT - 1,
-                                                    cb_lang_sync, cb_lang_confirm, flag_icon);
-    astra_slider_set_formatter(lang, fmt_language);
-    astra_slider_set_wrap(lang, true);
-    astra_item_set_tone(lang, ASTRA_TONE_ROSE);
-    reg_label(lang, "界面语言", "Language");
-    astra_push_item_to_list(tft, lang);
   }
 
   /* 4. Widget Demo (Astra Lite Popups, Info Bar, Switch, Slider, Curtain) */
@@ -2377,11 +2405,33 @@ static void build_menu_tree(void)
     astra_push_item_to_list(demo, dlg);
   }
 
-  /* 5. System Info */
-  astra_list_item_t *sys = astra_new_user_item("System Info", user_system_init, user_system_loop, user_clear_input, user_icon);
-  astra_item_set_tone(sys, ASTRA_TONE_AMBER);
-  reg_label(sys, "系统信息", "System Info");
-  astra_push_item_to_list(root, sys);
+  /* 5. System & Settings (System Info / Auto Standby / Language) */
+  astra_list_item_t *sys_menu = astra_new_list_item("System", gear_icon);
+  astra_item_set_tone(sys_menu, ASTRA_TONE_AMBER);
+  reg_label(sys_menu, "系统与设置", "System");
+  astra_push_item_to_list(root, sys_menu);
+  {
+    astra_list_item_t *sys = astra_new_user_item("System Info", user_system_init, user_system_loop, user_clear_input, chip_icon);
+    astra_item_set_tone(sys, ASTRA_TONE_AMBER);
+    reg_label(sys, "系统信息", "System Info");
+    astra_push_item_to_list(sys_menu, sys);
+
+    astra_list_item_t *idle = astra_new_slider_item("Auto Standby", &ui_auto_standby, 1, 0, DEVICE_STANDBY_COUNT - 1,
+                                                    cb_auto_standby_sync, cb_auto_standby_confirm, power_icon);
+    astra_slider_set_formatter(idle, fmt_auto_standby);
+    astra_slider_set_wrap(idle, true);
+    astra_item_set_tone(idle, ASTRA_TONE_AMBER);
+    reg_label(idle, "自动待机", "Auto Standby");
+    astra_push_item_to_list(sys_menu, idle);
+
+    astra_list_item_t *lang = astra_new_slider_item("Language", &ui_language, 1, 0, DEVICE_LANG_COUNT - 1,
+                                                    cb_lang_sync, cb_lang_confirm, gear_icon);
+    astra_slider_set_formatter(lang, fmt_language);
+    astra_slider_set_wrap(lang, true);
+    astra_item_set_tone(lang, ASTRA_TONE_AMBER);
+    reg_label(lang, "界面语言", "Language");
+    astra_push_item_to_list(sys_menu, lang);
+  }
 
   /* 6. Standby Dashboard */
   astra_list_item_t *stby = astra_new_button_item("Standby View", cb_enter_standby, power_icon);
@@ -2492,11 +2542,9 @@ void ui_input(ui_event_t event)
       device_play_ui_tick(DEVICE_TICK_OK);
       return;
     }
-    if (event == UI_ENTER)
-    {
-      device_play_ui_tick(DEVICE_TICK_OK);
-      ad_astra();
-    }
+    /* Manual standby: any interaction wakes cleanly back into Astra UI Lite. */
+    device_play_ui_tick(DEVICE_TICK_OK);
+    ad_astra();
     return;
   }
 

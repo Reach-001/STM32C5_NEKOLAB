@@ -106,7 +106,7 @@ void astra_draw_exit_animation(void)
       oled_draw_pixel(i, j);
   }
 
-  astra_animation(&_temp_h, _temp_h_trg, 95.5f);
+  astra_animation(&_temp_h, _temp_h_trg, 97.4f);
 
   if (astra_exit_animation_status == 0 && _temp_h == _temp_h_trg && _temp_h == (float)(OLED_HEIGHT + 10))
   {
@@ -166,15 +166,11 @@ void astra_draw_info_bar(void)
   astra_set_font(u8g2_font_my_chinese);
   astra_driver_set_accent((int16_t)(x - 4), 0, (int16_t)(w + 12), (int16_t)(y2 + 8), ASTRA_TONE_MINT);
 
-  /* Drop shadow */
-  oled_set_draw_color(1);
-  oled_draw_R_box((int16_t)(x + 3), (int16_t)(y1 + 3), w, INFO_BAR_HEIGHT + 4, 4);
-
-  /* Dark halo mask */
+  /* Clean dark halo mask (no harsh white shadow on dark TFT) */
   oled_set_draw_color(0);
-  oled_draw_R_box((int16_t)(x - 2), y1, (int16_t)(w + 4), INFO_BAR_HEIGHT + 6, 4);
+  oled_draw_R_box((int16_t)(x - 3), y1, (int16_t)(w + 6), INFO_BAR_HEIGHT + 7, 5);
 
-  /* White rounded-bottom pill */
+  /* Crisp rounded-bottom pill */
   oled_set_draw_color(1);
   oled_draw_R_box(x, y1, w, INFO_BAR_HEIGHT + 4, 4);
 
@@ -227,15 +223,11 @@ void astra_draw_pop_up(void)
   astra_set_font(u8g2_font_my_chinese);
   astra_driver_set_accent((int16_t)(x - 6), (int16_t)(y - 4), (int16_t)(w + 16), POP_UP_HEIGHT + 10, ASTRA_TONE_AMBER);
 
-  /* Drop shadow */
-  oled_set_draw_color(1);
-  oled_draw_R_box((int16_t)(x + 1), (int16_t)(y + 3), (int16_t)(w + 4), POP_UP_HEIGHT, 5);
-
-  /* Dark halo mask */
+  /* Clean dark halo mask */
   oled_set_draw_color(0);
-  oled_draw_R_box((int16_t)(x - 4), (int16_t)(y - 2), (int16_t)(w + 8), POP_UP_HEIGHT + 4, 6);
+  oled_draw_R_box((int16_t)(x - 5), (int16_t)(y - 3), (int16_t)(w + 10), POP_UP_HEIGHT + 6, 6);
 
-  /* White rounded popup card */
+  /* Crisp rounded popup card */
   oled_set_draw_color(1);
   oled_draw_R_box((int16_t)(x - 2), y, (int16_t)(w + 4), POP_UP_HEIGHT, 4);
 
@@ -257,23 +249,23 @@ void astra_draw_dialog(void)
 {
   if (!astra_dialog.open && !astra_dialog.closing) return;
 
-  const int16_t cw = 204;
+  /* 8px-column aligned card (cols 2..27 -> x=16..223) for zero accent bleed */
+  const int16_t cw = 208;
   const int16_t ch = 88;
-  const int16_t cx = (int16_t)((OLED_WIDTH - cw) / 2);
+  const int16_t cx = 16;
   const int16_t cy = (int16_t)lroundf(astra_dialog.y_spring.value);
   if (cy >= OLED_HEIGHT + 8) return;
 
-  /* Drop shadow + dark halo mask */
-  oled_set_draw_color(1);
-  oled_draw_R_box((int16_t)(cx + 3), (int16_t)(cy + 3), cw, ch, 5);
+  /* Clean dark halo mask + crisp double-bevel dark card (no harsh bright shadow) */
   oled_set_draw_color(0);
-  oled_draw_R_box((int16_t)(cx - 3), (int16_t)(cy - 3), (int16_t)(cw + 6), (int16_t)(ch + 6), 6);
+  oled_draw_R_box((int16_t)(cx - 4), (int16_t)(cy - 4), (int16_t)(cw + 8), (int16_t)(ch + 8), 7);
 
-  /* Card background & amber frame */
-  astra_driver_set_accent((int16_t)(cx - 2), (int16_t)(cy - 2), (int16_t)(cw + 6), 28, ASTRA_TONE_AMBER);
-  astra_driver_set_accent((int16_t)(cx - 2), (int16_t)(cy + 26), (int16_t)(cw + 6), 30, ASTRA_TONE_NEUTRAL);
+  /* Card header (AMBER) & body (NEUTRAL) aligned to 8px cols */
+  astra_driver_set_accent(cx, (int16_t)(cy - 2), cw, 28, ASTRA_TONE_AMBER);
+  astra_driver_set_accent(cx, (int16_t)(cy + 26), cw, 30, ASTRA_TONE_NEUTRAL);
   oled_set_draw_color(1);
   oled_draw_R_frame(cx, cy, cw, ch, 5);
+  oled_draw_R_frame((int16_t)(cx + 1), (int16_t)(cy + 1), (int16_t)(cw - 2), (int16_t)(ch - 2), 4);
   oled_draw_H_line((int16_t)(cx + 6), (int16_t)(cy + 24), (int16_t)(cw - 12));
 
   /* Title */
@@ -286,15 +278,15 @@ void astra_draw_dialog(void)
   const int16_t mw = oled_get_UTF8_width(astra_dialog.message);
   oled_draw_UTF8((int16_t)(cx + (cw - mw) / 2), (int16_t)(cy + 46), astra_dialog.message);
 
-  /* Two buttons at bottom: left (Cancel, BLUE) & right (Confirm, ROSE) */
-  const int16_t bw = 84;
+  /* Two 8px-aligned buttons: left Cancel (x=24..111, BLUE) & right Confirm (x=128..215, ROSE) */
+  const int16_t bw = 88;
   const int16_t bh = 22;
-  const int16_t bx0 = (int16_t)(cx + 12);
-  const int16_t bx1 = (int16_t)(cx + cw - 12 - bw);
+  const int16_t bx0 = 24;
+  const int16_t bx1 = 128;
   const int16_t by = (int16_t)(cy + ch - bh - 7);
 
-  astra_driver_set_accent((int16_t)(bx0 - 2), (int16_t)(by - 2), (int16_t)(bw + 4), (int16_t)(bh + 4), ASTRA_TONE_BLUE);
-  astra_driver_set_accent((int16_t)(bx1 - 2), (int16_t)(by - 2), (int16_t)(bw + 4), (int16_t)(bh + 4), ASTRA_TONE_ROSE);
+  astra_driver_set_accent(bx0, (int16_t)(by - 2), bw, (int16_t)(bh + 4), ASTRA_TONE_BLUE);
+  astra_driver_set_accent(bx1, (int16_t)(by - 2), bw, (int16_t)(bh + 4), ASTRA_TONE_ROSE);
 
   oled_set_draw_color(1);
   oled_draw_R_frame(bx0, by, bw, bh, 4);
@@ -572,20 +564,26 @@ void astra_draw_list_item(void)
 
       if (sl->is_confirmed)
       {
-        const bool blink_on = ((get_ticks() / 350U) & 1U) == 0U;
-        if (blink_on)
-        {
-          oled_set_draw_color(1);
-          oled_draw_R_box((int16_t)(vx - 3), (int16_t)(y_top + 2), (int16_t)(vw + 6), (int16_t)(SELECTOR_HEIGHT - 4), 2);
-          oled_set_draw_color(0);
-          astra_roll_draw_right(&sl->val_roll, right_x, y_base, 0, LIST_INFO_BAR_HEIGHT, OLED_WIDTH - 6, OLED_HEIGHT);
-          oled_set_draw_color(1);
-        }
-        else
-        {
-          oled_draw_R_frame((int16_t)(vx - 3), (int16_t)(y_top + 2), (int16_t)(vw + 6), (int16_t)(SELECTOR_HEIGHT - 4), 2);
-          astra_roll_draw_right(&sl->val_roll, right_x, y_base, 0, LIST_INFO_BAR_HEIGHT, OLED_WIDTH - 6, OLED_HEIGHT);
-        }
+        /* Steady non-blinking inverted amber pill with crisp ◀ / ▶ dial chevrons */
+        const int16_t val_right = (int16_t)(right_x - 6);
+        const int16_t val_x = (int16_t)(val_right - vw);
+        oled_set_draw_color(1);
+        /* Left chevron (◀) */
+        const int16_t lcx = (int16_t)(val_x - 8);
+        oled_draw_pixel(lcx, y_mid);
+        oled_draw_V_line((int16_t)(lcx + 1), (int16_t)(y_mid - 1), 3);
+        oled_draw_V_line((int16_t)(lcx + 2), (int16_t)(y_mid - 2), 5);
+        /* Right chevron (▶) */
+        const int16_t rcx = (int16_t)(val_right + 5);
+        oled_draw_V_line(rcx, (int16_t)(y_mid - 2), 5);
+        oled_draw_V_line((int16_t)(rcx + 1), (int16_t)(y_mid - 1), 3);
+        oled_draw_pixel((int16_t)(rcx + 2), y_mid);
+
+        /* Steady inverted pill around the rolling value */
+        oled_draw_R_box((int16_t)(val_x - 3), (int16_t)(y_top + 2), (int16_t)(vw + 6), (int16_t)(SELECTOR_HEIGHT - 5), 2);
+        oled_set_draw_color(0);
+        astra_roll_draw_right(&sl->val_roll, val_right, (int16_t)(y_base - 1), 0, LIST_INFO_BAR_HEIGHT, OLED_WIDTH - 6, OLED_HEIGHT);
+        oled_set_draw_color(1);
 
         /* Continuous numeric slider: draw crisp 2 px bottom progress bar across row */
         if (!sl->wrap_enabled && sl->value_max > sl->value_min)
@@ -706,6 +704,56 @@ void astra_draw_list_icon(astra_list_item_icon_t icon, int16_t x, int16_t y)
       oled_draw_box((int16_t)(x + 3), (int16_t)(y - 4), 5, 3);
       oled_set_draw_color(1);
       oled_draw_V_line((int16_t)(x + 5), (int16_t)(y - 4), 5);
+      break;
+    case wave_icon:
+      /* Crisp oscilloscope pulse waveform (9x7) */
+      oled_draw_H_line((int16_t)(x + 1), y, 2);
+      oled_draw_line((int16_t)(x + 3), y, (int16_t)(x + 4), (int16_t)(y - 3));
+      oled_draw_line((int16_t)(x + 4), (int16_t)(y - 3), (int16_t)(x + 6), (int16_t)(y + 3));
+      oled_draw_line((int16_t)(x + 6), (int16_t)(y + 3), (int16_t)(x + 7), y);
+      oled_draw_H_line((int16_t)(x + 7), y, 3);
+      break;
+    case note_icon:
+      /* Crisp eighth-note ♪ (8x9) */
+      oled_draw_box((int16_t)(x + 2), (int16_t)(y + 1), 3, 3);
+      oled_draw_V_line((int16_t)(x + 4), (int16_t)(y - 4), 7);
+      oled_draw_H_line((int16_t)(x + 5), (int16_t)(y - 4), 3);
+      oled_draw_pixel((int16_t)(x + 7), (int16_t)(y - 3));
+      oled_draw_pixel((int16_t)(x + 8), (int16_t)(y - 2));
+      break;
+    case bulb_icon:
+      /* Crisp RGB bulb / LED (9x9) */
+      oled_draw_circle((int16_t)(x + 5), (int16_t)(y - 1), 3);
+      oled_draw_H_line((int16_t)(x + 4), (int16_t)(y + 3), 3);
+      oled_draw_pixel((int16_t)(x + 5), (int16_t)(y + 4));
+      oled_draw_pixel((int16_t)(x + 1), (int16_t)(y - 1));
+      oled_draw_pixel((int16_t)(x + 9), (int16_t)(y - 1));
+      break;
+    case chip_icon:
+      /* Crisp IC chip with pins (9x9) */
+      oled_draw_frame((int16_t)(x + 3), (int16_t)(y - 2), 5, 5);
+      oled_draw_pixel((int16_t)(x + 5), y);
+      oled_draw_pixel((int16_t)(x + 1), (int16_t)(y - 1));
+      oled_draw_pixel((int16_t)(x + 1), (int16_t)(y + 1));
+      oled_draw_pixel((int16_t)(x + 9), (int16_t)(y - 1));
+      oled_draw_pixel((int16_t)(x + 9), (int16_t)(y + 1));
+      oled_draw_pixel((int16_t)(x + 4), (int16_t)(y - 4));
+      oled_draw_pixel((int16_t)(x + 6), (int16_t)(y - 4));
+      oled_draw_pixel((int16_t)(x + 4), (int16_t)(y + 4));
+      oled_draw_pixel((int16_t)(x + 6), (int16_t)(y + 4));
+      break;
+    case gear_icon:
+      /* Crisp settings gear (9x9) */
+      oled_draw_circle((int16_t)(x + 5), y, 3);
+      oled_draw_pixel((int16_t)(x + 5), y);
+      oled_draw_pixel((int16_t)(x + 5), (int16_t)(y - 4));
+      oled_draw_pixel((int16_t)(x + 5), (int16_t)(y + 4));
+      oled_draw_pixel((int16_t)(x + 1), y);
+      oled_draw_pixel((int16_t)(x + 9), y);
+      oled_draw_pixel((int16_t)(x + 2), (int16_t)(y - 3));
+      oled_draw_pixel((int16_t)(x + 8), (int16_t)(y - 3));
+      oled_draw_pixel((int16_t)(x + 2), (int16_t)(y + 3));
+      oled_draw_pixel((int16_t)(x + 8), (int16_t)(y + 3));
       break;
     default:
       break;

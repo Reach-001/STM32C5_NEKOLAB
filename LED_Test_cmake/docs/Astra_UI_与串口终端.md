@@ -26,12 +26,12 @@
 
 | 顶层入口 | 内容与外设测试功能 |
 | --- | --- |
-| **Peripherals** | 按单外设独立操作窗口组织：<br>• `ADC PA2`：示波器式大尺寸 64 点实时曲线表（带 `3.3V / 1.6V / 0V` 纵轴刻度、2 px 加粗波形、实时头点、顶栏大字 `mV` 里程表读数与底栏 `min-max mV`），16× 硬件过采样 + `VREFINT` 真基准校准，旋转清零、按下手动采样<br>• `PWM`：`PWM Output`（开关）、`PWM Hz`（100 Hz – 50 kHz 真实 TIM12 调频）、`PWM Duty`（0–100%，步进 1% + 加速度）<br>• `Buzzer`：`Tone`（进入选择 **`七音阶钢琴 / Do - Si`** 交互彩蛋页——7 枚带二阶弹簧下压与飘升像素音符 `♪` 的琴键 + 5 枚装饰黑键，旋转滑奏、按下重击，退出自动保存 / `Custom Hz` 200–8000 Hz 步进 1 Hz + 加速度）、`Volume`（0–100%，步进 1% + 加速度）、`Boot SFX`（开机非阻塞音效预设：`Off` / `DJI` 默认 / `Triad` / `Ding` / `Astra` / `ESC`，切换实时试听）、`Play Beep`<br>• `RGB LED`：`Color`（Red/Green/Blue/Off 上下拨轮实时切色）、`Brightness`（0–100%，步进 1% + 加速度）<br>• `SPI Flash`：外部 SPI2 NOR Flash（`PY25Q128HA` 16 MiB）型号、JEDEC ID、64 位 UID 与按下旋钮触发非阻塞 4 KiB 擦写校验 |
+| **Peripherals** | 按单外设独立操作窗口组织：<br>• `ADC 示波 / ADC PA2`：示波器式大尺寸 64 点实时曲线表（16× 硬件过采样 + `VREFINT` 真基准校准，顶栏大字 `mV` 里程表读数 + 底栏 `min-max mV`），**旋转切换 `0-3.3V` 全量程 / `AUTO` 自动缩放，按下切换 `HOLD` 冻屏 / `LIVE` 实时**<br>• `PWM`：`PWM 开关`、`PWM 频率`（100 Hz – 50 kHz 真实 TIM12 调频）、`PWM 占空比`（0–100%，步进 1% + 加速度）<br>• `Buzzer`（已扁平化直达）：**`七阶钢琴 / Piano (Do-Si)`** 交互彩蛋页（7 枚纯白长键带二阶弹簧下压与 3D 前唇 + 5 枚实心短黑键按真钢琴 2+3 比例排布 + 红色琴档绒布 + 飘升 `♪` 音符，旋转滑奏、按下重击，退出自动保存）、`自定义频率`（200–8000 Hz 步进 1 Hz + 加速度）、`音量`、`开机音效`、`试听蜂鸣`、`按键音效`<br>• `RGB LED`：`RGB 颜色`（红/绿/蓝/关实时切换）、`RGB 亮度`（0–100%，步进 1% + 加速度）<br>• `SPI Flash`：外部 SPI2 NOR Flash（`PY25Q128HA` 16 MiB）型号、JEDEC ID、64 位 UID 与按下旋钮触发非阻塞 4 KiB 擦写校验 |
 | **UART Ports** | `USART1`（PA9/PA10）、`USART2 DBG`（PA11/PA12 只读监看）、`UART4`（PA0/PA1）、`UART5`（PB13/PB12）。可调端口进入各自操作窗口：行内启停开关、上下拨轮调波特率（9600–921600）与帧格式（8N1/8E1/8O1/8N2）、一键试发 `STM32C5 UART test` 及实时流量统计页 |
-| **TFT & Bench** | `Color Pattern`（彩条与纯色自检）、`Display Test`（旋钮切换红/绿/蓝/白/黑、15 档灰阶与像素网格）、`Full FPS`（全屏 48 MHz SPI 刷新率测试）、`Interlaced`（奇偶行隔行场刷新测试）、`Auto Standby`（无操作自动切入待机仪表盘：`Off / 30s / 60s / 120s`，任意操作无缝唤醒回原页，支持掉电保存）、`Language / 界面语言`（`中文` / `English` 实时切换并掉电保存；若外置 Flash 尚未烧录字库则自动回退英文） |
-| **Widget Demo** | 集中体验 `Push Info Bar`、`Push Pop-Up`、`Demo Switch`、`Demo Slider` 以及 `Input & Curtain`（沙漏幕布转场 + 编码器计数 + 页内弹窗叠加） |
-| **System Info** | 旋钮翻页切换双视图：<br>• `1/2 SYSTEM`：运行时间、串口错误计数、片内 Flash 参数存档状态（`NVM CFG`）、SPI1 DMA 状态，旋钮二次确认恢复出厂默认参数<br>• `2/2 TASK TOP`：板载实时裸机调度器剖析（各任务峰值耗时 µs + CPU% 进度条，按下旋钮清零统计） |
-| **Standby View** | 退出至待机总览仪表盘，集中显示 CPU、ADC、PWM、RGB 与运行时间，短按旋钮重新进入 Astra UI Lite |
+| **TFT & Bench** | 纯屏幕检测与性能测试：`Color Pattern`（彩条与纯色自检）、`Display Test`（旋钮切换红/绿/蓝/白/黑、15 档灰阶与像素网格）、`Full FPS`（全屏 48 MHz SPI 刷新率测试）、`Interlaced`（奇偶行隔行场刷新测试） |
+| **Widget Demo** | 集中体验 `Push Info Bar`、`Push Pop-Up`、`Demo Switch`、`Demo Slider`、`Input & Curtain` 与 `Confirm Dialog`（模态双按钮弹性确认弹窗） |
+| **System** | 系统状态与全局设置统一入口：<br>• `系统信息 / System Info`：旋钮翻页切换 `1/2 SYSTEM`（运行时间、串口错误、`NVM CFG`、SPI1 DMA，按下弹出模态双按钮确认恢复出厂设置）与 `2/2 TASK TOP`（各任务峰值耗时 µs + CPU% 进度条）<br>• `自动待机 / Auto Standby`（`Off / 30s / 60s / 120s`，掉电保存）<br>• `界面语言 / Language`（`中文` / `English` 实时切换并保留专业英文缩写，掉电保存） |
+| **Standby View** | 退出至 2×2 待机仪表盘（ADC、PWM、RGB、系统运行时间全里程表滚动），任意操作立即唤醒返回菜单 |
 
 ## 串口终端
 

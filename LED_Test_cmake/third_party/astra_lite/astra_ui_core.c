@@ -38,8 +38,7 @@ bool astra_is_animating(void)
 {
   return any_animating || !astra_exit_animation_finished
          || astra_info_bar.is_running || astra_pop_up.is_running
-         || astra_dialog.open || astra_dialog.closing
-         || astra_is_editing_slider();
+         || astra_dialog.open || astra_dialog.closing;
 }
 
 void ad_astra(void)
