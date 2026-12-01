@@ -4,14 +4,14 @@
 
 [![MCU](https://img.shields.io/badge/MCU-STM32C542CCU6%20%40%20144MHz-03234B?style=flat-square)](https://www.st.com/)
 [![Hardware](https://img.shields.io/badge/Core%20Board-V1.1%20%C2%B7%2047.5%C3%9719.4mm-111827?style=flat-square)](#硬件资源分布核心板-v11)
-[![Display](https://img.shields.io/badge/Display-1.14%22%20ST7789V%20TFT%20(60FPS)-2EA44F?style=flat-square)](STM32C5_NEKOLAB/firmware/docs/TFT_屏幕接线与驱动.md)
-[![Flash](https://img.shields.io/badge/SPI%20Flash-16%20MiB%20%2B%2020992%20CN%20Glyphs-F59E0B?style=flat-square)](STM32C5_NEKOLAB/firmware/docs/Astra_UI_与串口终端.md)
+[![Display](https://img.shields.io/badge/Display-1.14%22%20ST7789V%20TFT%20(60FPS)-2EA44F?style=flat-square)](firmware/docs/TFT_屏幕接线与驱动.md)
+[![Flash](https://img.shields.io/badge/SPI%20Flash-16%20MiB%20%2B%2020992%20CN%20Glyphs-F59E0B?style=flat-square)](firmware/docs/Astra_UI_与串口终端.md)
 [![Interface](https://img.shields.io/badge/Expansion-2%C3%9712P%20BTB%20%C2%B7%20CAN%20FD%20%C2%B7%20I3C-6366F1?style=flat-square)](#板对板btb扩展接口定义)
 [![Build](https://img.shields.io/badge/Build-CMake%20%2B%20Ninja-064F8C?style=flat-square)](#快速开始)
 
 | 正面（1.14" TFT · 蜂鸣器 · RGB · USER 键 · UART1 / I2C1） | 背面（STM32C542 · 拨轮 · 双 12P BTB · Type-C · UART5） |
 | :---: | :---: |
-| ![STM32C5 核心板 V1.1 正面 3D 视图](STM32C5_NEKOLAB/docs/assets/board-v1.1-front.png) | ![STM32C5 核心板 V1.1 背面 3D 视图](STM32C5_NEKOLAB/docs/assets/board-v1.1-back.png) |
+| ![STM32C5 核心板 V1.1 正面 3D 视图](docs/assets/board-v1.1-front.png) | ![STM32C5 核心板 V1.1 背面 3D 视图](docs/assets/board-v1.1-back.png) |
 
 ---
 
@@ -33,9 +33,9 @@
 
 ## 硬件资源分布（核心板 V1.1）
 
-核心板尺寸仅 **47.5 × 19.4 mm**（1.6 mm 板厚，黑油沉金，约 U 盘大小），提供完整 [3D STEP 模型](STM32C5_NEKOLAB/hardware/3d/STM32C5_NEKOLAB_V1.1.step.zip) 与 [嘉立创 SMT 优化版 BOM](STM32C5_NEKOLAB/hardware/BOM_STM32C5_NEKOLAB_V1.1_SMT.csv)（0402 阻容已全线对齐基础库）。
+核心板尺寸仅 **47.5 × 19.4 mm**（1.6 mm 板厚，黑油沉金，约 U 盘大小），提供完整 [3D STEP 模型](hardware/3d/STM32C5_NEKOLAB_V1.1.step.zip) 与 [嘉立创 SMT 优化版 BOM](hardware/BOM_STM32C5_NEKOLAB_V1.1_SMT.csv)（0402 阻容已全线对齐基础库）。
 
-![STM32C5 核心板 V1.1 硬件资源分布](STM32C5_NEKOLAB/docs/assets/hardware-overview.png)
+![STM32C5 核心板 V1.1 硬件资源分布](docs/assets/hardware-overview.png)
 
 1. **STM32C542CCU6 主控芯片** — ARM Cortex-M33 内核，最高 144 MHz 主频，UFQFPN48 封装，支持双 Bank Flash（RWW 读同时写）与外置 24 MHz 晶振
 2. **16 MiB SPI NOR Flash** — 兼容 `GD25Q128` / `PY25Q128HA`（SPI2 @ 18 MHz），内置全量 20,992 汉字库仅占 `1.20 MiB`（7.5%），剩余约 `14.8 MiB` 可自由存放图标、音频或日志
@@ -57,9 +57,9 @@
 
 ## 板对板（BTB）扩展接口定义
 
-如果你想把核心板直接当作自己项目的嵌入式主控，只需在自定义底板上放置两颗配套板对板连接器（母座参考型号：**`HC-PBB08-2-12-F-H3.0-G1-R-P-04`**，0.8 mm 间距，2×6 = 12 Pin，合高 3.0 mm），并直接导入仓库中的 [3D STEP 模型（V1.1）](STM32C5_NEKOLAB/hardware/3d/STM32C5_NEKOLAB_V1.1.step.zip) 进行精准定位与外壳结构干涉检查。
+如果你想把核心板直接当作自己项目的嵌入式主控，只需在自定义底板上放置两颗配套板对板连接器（母座参考型号：**`HC-PBB08-2-12-F-H3.0-G1-R-P-04`**，0.8 mm 间距，2×6 = 12 Pin，合高 3.0 mm），并直接导入仓库中的 [3D STEP 模型（V1.1）](hardware/3d/STM32C5_NEKOLAB_V1.1.step.zip) 进行精准定位与外壳结构干涉检查。
 
-![板对板（BTB）连接器引脚定义](STM32C5_NEKOLAB/docs/assets/btb-pinout.png)
+![板对板（BTB）连接器引脚定义](docs/assets/btb-pinout.png)
 
 ### BTB 1（底板 `CN1` / 核心板 `CN2`）
 
@@ -98,7 +98,7 @@
 
 ## 出厂参考固件 & 二次开发底座
 
-本仓库提供的不只是“点灯例程”，而是一套**开箱即用、可直接裁剪进自己项目的纯 C 准量产级软件底座**（详见 [Astra UI Lite 与串口终端文档](STM32C5_NEKOLAB/firmware/docs/Astra_UI_与串口终端.md)）：
+本仓库提供的不只是“点灯例程”，而是一套**开箱即用、可直接裁剪进自己项目的纯 C 准量产级软件底座**（详见 [Astra UI Lite 与串口终端文档](firmware/docs/Astra_UI_与串口终端.md)）：
 
 ### 1. 丝滑交互 UI 框架（Astra UI Lite 纯 C 移植）
 - **~60 FPS 物理弹簧动效**：二阶弹簧驱动的「果冻光标」、全局机械里程表垂直滚字数字、跑道胶囊开关、沙漏幕布转场、顶部滑入信息条与模态双按钮确认弹窗。
@@ -118,7 +118,7 @@
 - **裸机协作式调度 + `top` 性能剖析**：基于 Cortex-M33 `DWT->CYCCNT` 精确统计各任务微秒级耗时与 CPU%，屏端与串口 `top` 均可实时查看。
 - **全链路去阻塞与零堆内存**：SPI1 `LPDMA1_CH0` 双缓冲乒乓 + 脏区局部刷屏、静态对象池（零 `malloc` 菜单树）、硬件看门狗（IWDG）+ `__WFI()` 智能空闲休眠。
 - **双 Bank RWW 无感掉电保存**：利用 STM32C542 双 Bank 读同时写特性，参数磨损均衡保存在 Bank 2 末页——落盘不卡 UI，且重烧固件后配置依然保留。
-- **硬件级 OTP 防克隆溯源**：支持基于 96-bit 芯片硅片 UID 绑定的产线一次性写号与硬件永久锁定（配套 [provision_sn.py](STM32C5_NEKOLAB/firmware/scripts/provision_sn.py)），在「关于本机」可直接查看 SN、批次与硅片 UID。
+- **硬件级 OTP 防克隆溯源**：支持基于 96-bit 芯片硅片 UID 绑定的产线一次性写号与硬件永久锁定（配套 [provision_sn.py](firmware/scripts/provision_sn.py)），在「关于本机」可直接查看 SN、批次与硅片 UID。
 - **主机端自动化回归测试**：无需硬件即可在 PC 上编译运行 UI 导航、状态回滚与转场回归测试。
 
 ---
@@ -126,20 +126,19 @@
 ## 仓库目录结构
 
 ```text
-STM32C5_Project/
+STM32C5_NEKOLAB/
 ├── README.md
-└── STM32C5_NEKOLAB/
-    ├── STM32C5_NEKOLAB.ioc2       # STM32CubeMX2 硬件引脚与外设配置
-    ├── firmware/                  # 主固件工程（CMake + Ninja，目标 stm32c5_nekolab，推荐由此开始二次开发）
-    │   ├── main.c                 # 协作式裸机任务调度、编码器 EXTI、IWDG 与 __WFI() 休眠
-    │   ├── tft_test.c             # ST7789V 48 MHz SPI1 + LPDMA 双缓冲异步驱动
-    │   ├── app/                   # 应用层模块（UI、串口 CLI、外设抽象、双 Bank 掉电存储、外置 Flash/字库、OTP 溯源）
-    │   ├── third_party/           # 纯 C 移植的 Astra UI Lite、U8g2 与 Embedded CLI
-    │   ├── scripts/               # 工具链脚本（字体转换、串口烧录中文字库、OTP 产线写号）
-    │   ├── tests/                 # 主机端（PC）UI 自动化回归测试套件
-    │   └── docs/                  # 深入开发文档（UI 与终端、TFT 接线与驱动）
-    ├── hardware/                  # 硬件开源文件（STM32C5 NEKOLAB V1.1 3D STEP 模型 + 嘉立创 SMT 优化版 BOM）
-    └── docs/assets/               # 开源主页 3D 渲染图与 BTB 引脚定义图
+├── STM32C5_NEKOLAB.ioc2           # STM32CubeMX2 硬件引脚与外设配置
+├── firmware/                      # 主固件工程（CMake + Ninja，目标 stm32c5_nekolab，推荐由此开始二次开发）
+│   ├── main.c                     # 协作式裸机任务调度、编码器 EXTI、IWDG 与 __WFI() 休眠
+│   ├── tft_test.c                 # ST7789V 48 MHz SPI1 + LPDMA 双缓冲异步驱动
+│   ├── app/                       # 应用层模块（UI、串口 CLI、外设抽象、双 Bank 掉电存储、外置 Flash/字库、OTP 溯源）
+│   ├── third_party/               # 纯 C 移植的 Astra UI Lite、U8g2 与 Embedded CLI
+│   ├── scripts/                   # 工具链脚本（字体转换、串口烧录中文字库、OTP 产线写号）
+│   ├── tests/                     # 主机端（PC）UI 自动化回归测试套件
+│   └── docs/                      # 深入开发文档（UI 与终端、TFT 接线与驱动）
+├── hardware/                      # 硬件开源文件（STM32C5 NEKOLAB V1.1 3D STEP 模型 + 嘉立创 SMT 优化版 BOM）
+└── docs/assets/                   # 开源主页 3D 渲染图与 BTB 引脚定义图
 ```
 
 ---
@@ -155,7 +154,7 @@ STM32C5_Project/
 ### 2. 编译与烧录固件
 
 ```sh
-cd STM32C5_NEKOLAB/firmware
+cd firmware
 ./build_c5.sh            # 仅编译
 ./build_c5.sh --flash    # 编译并通过 OpenOCD 烧录至核心板
 ```
@@ -165,7 +164,7 @@ cd STM32C5_NEKOLAB/firmware
 将核心板 USART2 串口连接到电脑（115200 8N1），执行串口字库烧录脚本（约 60–75 秒，CRC32 逐页校验，烧完即生效无需重启）：
 
 ```sh
-cd STM32C5_NEKOLAB/firmware
+cd firmware
 python3 scripts/flash_cn_font.py \
   --ttf /path/to/MapleMonoNormal-NF-CN-Medium.ttf \
   --port /dev/cu.usbmodemXXXX
@@ -185,7 +184,7 @@ neko> ui next         # 从电脑端远程操控屏幕导航
 ### 5. 运行主机端 UI 回归测试（无需开发板）
 
 ```sh
-cd STM32C5_NEKOLAB/firmware
+cd firmware
 cmake -S tests -B build/ui-host -G Ninja
 cmake --build build/ui-host
 ctest --test-dir build/ui-host --output-on-failure
@@ -195,8 +194,8 @@ ctest --test-dir build/ui-host --output-on-failure
 
 ## 延伸文档
 
-- [Astra UI Lite 与串口终端详解](STM32C5_NEKOLAB/firmware/docs/Astra_UI_与串口终端.md)：交互手势、全部菜单功能、终端命令集、双 Bank 掉电存储与裸机调度架构
-- [板载 1.14 英寸 TFT 接线与驱动说明](STM32C5_NEKOLAB/firmware/docs/TFT_屏幕接线与驱动.md)：原理图、引脚定义、ST7789V 复位时序与 48 MHz SPI 配置要点
+- [Astra UI Lite 与串口终端详解](firmware/docs/Astra_UI_与串口终端.md)：交互手势、全部菜单功能、终端命令集、双 Bank 掉电存储与裸机调度架构
+- [板载 1.14 英寸 TFT 接线与驱动说明](firmware/docs/TFT_屏幕接线与驱动.md)：原理图、引脚定义、ST7789V 复位时序与 48 MHz SPI 配置要点
 
 ---
 

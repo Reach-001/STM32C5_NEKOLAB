@@ -93,7 +93,7 @@ python3 scripts/flash_cn_font.py \
 
 - 绘图层使用 U8g2 240×135 1-bit 帧缓冲 + 8×4 前景色调网格，按最多 8 行条带做增量脏区比对，通过 48 MHz SPI1 + `LPDMA1_CH0` 双缓冲异步仅发送有变化的矩形区域（初始化及诊断使用 9 MHz）。接线与驱动细节见 [TFT 屏幕接线与驱动](TFT_屏幕接线与驱动.md)。
 - 字体使用定制转换的 **JetBrains Maple Mono**（[ui_fonts.c](../app/ui_fonts.c)，由 [ttf_to_u8g2.py](../scripts/ttf_to_u8g2.py) 生成）：正文 `u8g2_font_jbm_17_tr`（17 px，1,486 B）与标题/大字数值 `u8g2_font_jbm_19b_tr`（19 px 粗体，1,623 B）。
-- 主机端回归测试覆盖菜单导航、首尾循环、开关切换、滑块确认与取消回滚、Info Bar / Pop-Up 生命周期、沙漏幕布转场、相机滚屏、待机页退出/重入以及全屏/隔行帧率测试。在 `STM32C5_NEKOLAB/firmware` 目录运行：
+- 主机端回归测试覆盖菜单导航、首尾循环、开关切换、滑块确认与取消回滚、Info Bar / Pop-Up 生命周期、沙漏幕布转场、相机滚屏、待机页退出/重入以及全屏/隔行帧率测试。在 `firmware` 目录运行：
 
 ```sh
 cmake -S tests -B build/ui-host -G Ninja
@@ -103,7 +103,7 @@ ctest --test-dir build/ui-host --output-on-failure
 
 ## 构建与恢复
 
-在 `STM32C5_NEKOLAB/firmware` 目录运行 `./build_c5.sh` 构建，加 `--flash` 同时烧录。
+在 `firmware` 目录运行 `./build_c5.sh` 构建，加 `--flash` 同时烧录。
 
 `build/board-backups/` 中保存了移植前的 256 KiB 片内 Flash 备份 `pre-astra-ui.bin`。需要恢复时，从工程目录执行：
 
